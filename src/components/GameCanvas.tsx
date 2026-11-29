@@ -35,7 +35,7 @@ interface GameCanvasProps {
 
 const INITIAL_HUD: GameHUDData = {
   stageIndex: 1,
-  stageName: '3RD MAINLAND BRIDGE',
+  stageName: 'OJUELEGBA • LAGOS MAINLAND',
   distanceRemaining: 2500,
   distanceTraveled: 0,
   cashEarned: 200,
@@ -183,6 +183,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (renderer3dRef.current) {
           renderer3dRef.current.render(
             engineRef.current,
+            0.016,
             isLobbyShowcaseRef.current,
             previewSkinRef.current
           );
@@ -241,7 +242,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       engine.update(dt, isActiveRef.current && !isLoadoutOpen);
 
       if (renderer3dRef.current) {
-        renderer3dRef.current.render(engine, inShowcase, previewSkinRef.current);
+        renderer3dRef.current.render(engine, dt, inShowcase, previewSkinRef.current);
         if (overlayCtx) {
           if (inShowcase) {
             overlayCtx.clearRect(0, 0, overlay.width, overlay.height);
@@ -531,7 +532,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       {/* Minimalist Bottom Action Pills: Wheelie 2X (Left) & Horn Blast (Right) */}
       {!hud.isGameOver && !isLobby && (
         <div
-          className={`absolute inset-x-0 bottom-4 sm:bottom-6 z-10 px-4 sm:px-8 flex items-center justify-between pointer-events-none max-w-2xl mx-auto transition-opacity duration-300 ${
+          className={`absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] sm:bottom-6 z-10 px-4 sm:px-8 flex items-center justify-between pointer-events-none max-w-2xl mx-auto transition-opacity duration-300 ${
             isActive ? 'opacity-100' : 'opacity-0'
           }`}
         >

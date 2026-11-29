@@ -1,0 +1,9 @@
+{
+  "name": "Agbero Express: Lagos Rush Hour",
+  "short_name": "Agbero Express",
+  "start_url": "/",
+  "display": "fullscreen",
+  "background_color": "#09080C",
+  "theme_color": "#09080C",
+  "orientation": "any"
+}

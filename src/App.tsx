@@ -18,17 +18,35 @@ export const App: React.FC = () => {
     () => loadPlayerSave().selectedSkin
   );
 
+  const tryEnterMobileFullscreen = useCallback(() => {
+    const docEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    if (!document.fullscreenElement) {
+      try {
+        const req = docEl.requestFullscreen?.() ?? docEl.webkitRequestFullscreen?.();
+        if (req && typeof (req as Promise<void>).catch === 'function') {
+          (req as Promise<void>).catch(() => {});
+        }
+      } catch {
+        // Ignore on browsers that restrict Fullscreen API (e.g. iOS Safari)
+      }
+    }
+  }, []);
+
   const handleStartDelivery = useCallback(() => {
     soundFX.playSwerve();
+    tryEnterMobileFullscreen();
     setPreviewSkinId(loadPlayerSave().selectedSkin);
     setPhase('VIDEO');
-  }, []);
+  }, [tryEnterMobileFullscreen]);
 
   const handleQuickDeploy = useCallback(() => {
     soundFX.playSwerve();
+    tryEnterMobileFullscreen();
     setPreviewSkinId(loadPlayerSave().selectedSkin);
     setPhase('PLAYING');
-  }, []);
+  }, [tryEnterMobileFullscreen]);
 
   const handleVideoEnd = useCallback(() => {
     setPhase('PLAYING');
@@ -56,7 +74,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <main className="relative w-screen h-screen overflow-hidden bg-black select-none">
+    <main className="fixed inset-0 w-full h-[100dvh] overflow-hidden bg-black select-none">
       {/* Always-Mounted 60fps Three.js 3D Highway & Live 3D Showcase */}
       <GameCanvas
         isPrewarmed={true}
@@ -131,47 +149,70 @@ export const App: React.FC = () => {
             </div>
           </header>
 
-          {/* 2. LEFT DOCK (Leaves Center & Right 3D Bike Completely Unobstructed) */}
+          {/* 2. MIDDLE STAGE: Desktop Left Dock OR Mobile Tap-to-Start Zone */}
           <div className="relative z-10 flex-1 flex items-end sm:items-center px-5 sm:px-8 py-3 overflow-hidden">
             {lobbyTab === 'PLAY' ? (
-              <div className="pointer-events-auto hidden sm:flex flex-col gap-3 w-[280px] bg-[#111114]/75 backdrop-blur-md border border-white/10 rounded-2xl p-4">
-                <div>
-                  <span className="text-[11px] text-white/45 block">Active Bike</span>
-                  <span className="text-sm font-semibold text-white">
-                    {BIKE_SKINS[saveData.selectedSkin].name}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/10 text-center">
-                  <div className="bg-white/[0.04] rounded-lg py-2">
-                    <span className="block text-[10px] text-white/45">Nitro</span>
-                    <span className="font-mono text-xs font-semibold text-white">
-                      Lv.{saveData.nitroLevel}
-                    </span>
-                  </div>
-                  <div className="bg-white/[0.04] rounded-lg py-2">
-                    <span className="block text-[10px] text-white/45">Shield</span>
-                    <span className="font-mono text-xs font-semibold text-white">
-                      Lv.{saveData.shieldLevel}
-                    </span>
-                  </div>
-                  <div className="bg-white/[0.04] rounded-lg py-2">
-                    <span className="block text-[10px] text-white/45">Magnet</span>
-                    <span className="font-mono text-xs font-semibold text-white">
-                      Lv.{saveData.magnetLevel}
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleTabSwitch('BIKES')}
-                  className="w-full py-2 px-3 bg-white/10 hover:bg-white/15 rounded-lg text-xs font-semibold text-white flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              <>
+                {/* Mobile: Full-Area Tap to Start (Positioned safely above any bottom URL bar) */}
+                <div
+                  onClick={handleStartDelivery}
+                  className="pointer-events-auto sm:hidden w-full h-full flex flex-col items-center justify-end pb-14 gap-3 cursor-pointer"
                 >
-                  <SlidersHorizontal weight="bold" className="w-4 h-4 text-white/75" />
-                  <span>Customize</span>
-                </button>
-              </div>
+                  <div className="px-6 py-2.5 rounded-full bg-[#111114]/75 backdrop-blur-md border border-white/15 text-white text-xs font-semibold uppercase tracking-[0.22em] animate-pulse">
+                    Tap anywhere to start
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleQuickDeploy();
+                    }}
+                    className="px-4 py-1.5 rounded-full bg-white/10 active:bg-white/20 text-white/75 text-[11px] font-medium tracking-wide"
+                  >
+                    Skip Intro
+                  </button>
+                </div>
+
+                {/* Desktop: Minimal Active Bike & Upgrades Card */}
+                <div className="pointer-events-auto hidden sm:flex flex-col gap-3 w-[280px] bg-[#111114]/75 backdrop-blur-md border border-white/10 rounded-2xl p-4">
+                  <div>
+                    <span className="text-[11px] text-white/45 block">Active Bike</span>
+                    <span className="text-sm font-semibold text-white">
+                      {BIKE_SKINS[saveData.selectedSkin].name}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/10 text-center">
+                    <div className="bg-white/[0.04] rounded-lg py-2">
+                      <span className="block text-[10px] text-white/45">Nitro</span>
+                      <span className="font-mono text-xs font-semibold text-white">
+                        Lv.{saveData.nitroLevel}
+                      </span>
+                    </div>
+                    <div className="bg-white/[0.04] rounded-lg py-2">
+                      <span className="block text-[10px] text-white/45">Shield</span>
+                      <span className="font-mono text-xs font-semibold text-white">
+                        Lv.{saveData.shieldLevel}
+                      </span>
+                    </div>
+                    <div className="bg-white/[0.04] rounded-lg py-2">
+                      <span className="block text-[10px] text-white/45">Magnet</span>
+                      <span className="font-mono text-xs font-semibold text-white">
+                        Lv.{saveData.magnetLevel}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleTabSwitch('BIKES')}
+                    className="w-full py-2 px-3 bg-white/10 hover:bg-white/15 rounded-lg text-xs font-semibold text-white flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <SlidersHorizontal weight="bold" className="w-4 h-4 text-white/75" />
+                    <span>Customize</span>
+                  </button>
+                </div>
+              </>
             ) : (
               <div className="pointer-events-auto w-full sm:w-[350px] max-h-[52vh] sm:max-h-[68vh] overflow-y-auto bg-[#111114]/82 backdrop-blur-xl border border-white/10 rounded-2xl p-4">
                 <LoadoutPanel
@@ -187,8 +228,12 @@ export const App: React.FC = () => {
             )}
           </div>
 
-          {/* 3. CLEAN BOTTOM ACTION BAR */}
-          <footer className="relative z-10 pointer-events-auto w-full px-5 sm:px-8 pb-5 sm:pb-7 flex items-center justify-between gap-3">
+          {/* 3. CLEAN BOTTOM ACTION BAR (Desktop always; Mobile only when browsing Bikes/Upgrades) */}
+          <footer
+            className={`relative z-10 pointer-events-auto w-full px-5 sm:px-8 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-7 items-center justify-between gap-3 ${
+              lobbyTab === 'PLAY' ? 'hidden sm:flex' : 'flex'
+            }`}
+          >
             <span className="hidden sm:block text-xs text-white/45">
               A/D or Arrows to Steer • Hold S for Wheelie • Space for Horn
             </span>

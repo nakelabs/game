@@ -71,19 +71,19 @@ const BOSS_TAUNTS = [
 const STAGES = [
   {
     index: 1,
-    name: '3RD MAINLAND BRIDGE',
-    checkpointTitle: 'EKO BRIDGE TOLL GATE',
+    name: 'OJUELEGBA • LAGOS MAINLAND',
+    checkpointTitle: 'OBALENDE LAGOON CAUSEWAY',
     checkpointSub: 'STAGE 1 CLEARED! +₦750 CONTRACT BONUS',
   },
   {
     index: 2,
-    name: 'EKO BRIDGE NEON DUSK',
-    checkpointTitle: 'VICTORIA ISLAND // LEKKI LINK',
+    name: 'OBALENDE • LAGOON CAUSEWAY',
+    checkpointTitle: 'VICTORIA ISLAND NIGHT MARKET',
     checkpointSub: 'STAGE 2 CLEARED! +₦1,200 CONTRACT BONUS',
   },
   {
     index: 3,
-    name: 'LEKKI-IKOYI MONSOON RUSH',
+    name: 'VICTORIA ISLAND NIGHT RUSH',
     checkpointTitle: 'EKO ATLANTIC VIP TERMINAL',
     checkpointSub: 'STAGE 3 CLEARED! +₦2,000 VIP BONUS',
   },
@@ -695,6 +695,7 @@ export class AgberoGameEngine {
     return {
       currentLane: 1,
       x: LANE_CENTERS[1],
+      vx: 0,
       targetX: LANE_CENTERS[1],
       // Aligned at ~78% from top of the viewport to match the final rear-view frame of story.mp4
       y: Math.round(LOGICAL_HEIGHT * 0.78),
@@ -1200,16 +1201,27 @@ export class AgberoGameEngine {
       }
     }
 
-    // Horizontal Lerp, Pothole Wobble, Skid Marks, Footpeg Sparks & Bike Tilt Physics
-    // (When popping a Wheelie, steering is slightly heavier for high-risk/high-reward control!)
+    // Critically-Damped S-Curve Motorcycle Swerve & Smooth Velocity-Driven Carve Lean:
+    // Zero frame-1 tilt snapping — smoothly rolls into the turn, carves across the lane, and plants cleanly!
     const prevX = this.player.x;
     const dx = this.player.targetX - this.player.x;
-    const lerpSpeed = isBoosting ? 20 : this.player.isWheelie ? 11.5 : 16.5;
-    this.player.x += dx * Math.min(1, lerpSpeed * safeDt);
+    const omega = isBoosting ? 24.5 : this.player.isWheelie ? 16.0 : 21.0;
+    const expTerm = Math.exp(-omega * safeDt);
+    const errX = this.player.x - this.player.targetX;
+    const tempVel = (this.player.vx + omega * errX) * safeDt;
+    this.player.x = this.player.targetX + (errX + tempVel) * expTerm;
+    this.player.vx = (this.player.vx - omega * tempVel) * expTerm;
+    if (Math.abs(this.player.targetX - this.player.x) < 0.15 && Math.abs(this.player.vx) < 2) {
+      this.player.x = this.player.targetX;
+      this.player.vx = 0;
+    }
+
     const wobbleAngle =
-      this.player.wobbleTimer > 0 ? Math.sin(this.elapsedTime * 38) * 0.22 : 0;
-    this.player.tiltAngle =
-      Math.max(-0.36, Math.min(0.36, (dx / LANE_WIDTH) * 0.44)) + wobbleAngle;
+      this.player.wobbleTimer > 0 ? Math.sin(this.elapsedTime * 34) * 0.14 : 0;
+    const targetTilt =
+      Math.max(-0.27, Math.min(0.27, (this.player.vx / 1450) * 0.3)) + wobbleAngle;
+    const tiltBlend = 1 - Math.exp(-22 * safeDt);
+    this.player.tiltAngle += (targetTilt - this.player.tiltAngle) * tiltBlend;
     this.player.bobPhase += safeDt * (16 + difficultyProgress * 10 + (isBoosting ? 12 : 0));
 
     // Record tire skid marks & emit orange footpeg lean sparks during sharp high-speed lane swerves

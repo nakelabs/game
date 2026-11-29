@@ -157,6 +157,7 @@ export interface ExhaustParticle {
 export interface PlayerState {
   currentLane: LaneIndex;
   x: number;
+  vx: number;
   targetX: number;
   y: number;
   width: number;

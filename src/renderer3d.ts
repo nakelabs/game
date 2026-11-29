@@ -45,7 +45,11 @@ export class AgberoRenderer3D {
   private roadMat: THREE.MeshStandardMaterial;
   private roadTex: THREE.Texture;
   private roadBumpTex: THREE.CanvasTexture;
-  private barrierTex: THREE.Texture;
+  private kerbTex: THREE.CanvasTexture;
+  private sidewalkTex: THREE.CanvasTexture;
+  private shopfrontTex: THREE.Texture;
+  private apartmentTex: THREE.Texture;
+  private ghanaBagTex: THREE.CanvasTexture;
   private danfoRearTex: THREE.Texture;
   private danfoSideTex: THREE.Texture;
   private kekeRearTex: THREE.Texture;
@@ -54,21 +58,63 @@ export class AgberoRenderer3D {
   private bikePhotoCardMesh!: THREE.Mesh;
   private bikeProceduralSubgroup!: THREE.Group;
   private lobbyOrbitAngle = 0;
+  private animClock = 0;
+  private danfoPoolCount = 0;
 
-  // Dynamic Highway Ribbon Geometry (supports live 3D roadCurve + roadCrest!)
+  // Dynamic Highway & Sidewalk Ribbon Geometry (supports live 3D roadCurve + roadCrest!)
   private roadRibbonGeo: THREE.BufferGeometry;
+  private leftSidewalkGeo: THREE.BufferGeometry;
+  private rightSidewalkGeo: THREE.BufferGeometry;
   private leftBarrierGeo: THREE.BufferGeometry;
   private rightBarrierGeo: THREE.BufferGeometry;
   private leftRumbleGeo: THREE.BufferGeometry;
   private rightRumbleGeo: THREE.BufferGeometry;
   private leftRailGeo: THREE.BufferGeometry;
   private rightRailGeo: THREE.BufferGeometry;
-  private streetPoles: Array<{
-    leftGroup: THREE.Group;
-    rightGroup: THREE.Group;
-    bulbMatL: THREE.MeshBasicMaterial;
-    bulbMatR: THREE.MeshBasicMaterial;
+  private leftRailMesh!: THREE.Mesh;
+  private rightRailMesh!: THREE.Mesh;
+
+  // Bustling Lagos Mainland & Lagoon-Blend Roadside Block System (Buildings, Shops, Umbrellas, Interactive People, Smoke, Palms, NEPA Lines)
+  private roadsideBlocks: Array<{
+    slotIndex: number;
+    side: -1 | 1;
+    root: THREE.Group;
+    buildingGroup: THREE.Group;
+    marketGroup: THREE.Group;
+    poleTipWorld: THREE.Vector3;
+    bulbMat: THREE.MeshBasicMaterial;
+    lastWrapZ: number;
+    canopies: THREE.Mesh[];
+    palmFronds: THREE.Object3D[];
+    smokePuffs: Array<{ mesh: THREE.Mesh; offsetPhase: number }>;
+    pedestrians: Array<{
+      mesh: THREE.Group;
+      leftLeg: THREE.Object3D;
+      rightLeg: THREE.Object3D;
+      leftArm: THREE.Object3D;
+      rightArm: THREE.Object3D;
+      role: 'JAYWALKER' | 'ROAD_HAWKER' | 'DANFO_HAILER' | 'LASTMA' | 'WHEELBARROW' | 'MARKET';
+      baseX: number;
+      currentX: number;
+      baseZ: number;
+      walkRangeZ: number;
+      speed: number;
+      phase: number;
+      reactedThisPass: boolean;
+    }>;
   }> = [];
+  private skyBirds: Array<{
+    group: THREE.Group;
+    leftWing: THREE.Object3D;
+    rightWing: THREE.Object3D;
+    baseX: number;
+    baseY: number;
+    speedZ: number;
+    swayPhase: number;
+  }> = [];
+  private lastJaywalkShoutTime = 0;
+  private nepaWiresGeo!: THREE.BufferGeometry;
+  private nepaWiresLines!: THREE.LineSegments;
   private bridgePiers: THREE.Mesh[] = [];
   private horizonGroup: THREE.Group;
   private warningBeacons: THREE.MeshBasicMaterial[] = [];
@@ -140,7 +186,7 @@ export class AgberoRenderer3D {
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2('#2A1529', 0.0068);
 
-    this.camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.2, 320);
+    this.camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.45, 230);
     this.camera.position.set(0, 2.85, 6.4);
 
     // 1. Initialize Procedural Fallback + High-Res Loaded PBR Textures
@@ -172,14 +218,26 @@ export class AgberoRenderer3D {
       }
     );
 
-    this.barrierTex = this.createProceduralConcreteTexture();
-    loader.load('./assets/concrete_barrier.jpg', (tex) => {
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
+    this.kerbTex = this.createBlackWhiteKerbTexture();
+    this.sidewalkTex = this.createSidewalkGroundTexture();
+    this.ghanaBagTex = this.createGhanaMustGoTexture();
+
+    this.shopfrontTex = this.createProceduralShopfrontFallback();
+    loader.load('./assets/lagos_shopfront.jpg', (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.repeat.set(18, 1);
-      this.barrierTex = tex;
-      this.updateBarrierMaterialTexture(tex);
+      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      this.shopfrontTex = tex;
+      this.refreshFacadeTextures();
+    });
+
+    this.apartmentTex = this.createProceduralApartmentFallback();
+    loader.load('./assets/lagos_apartment.jpg', (tex) => {
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      this.apartmentTex = tex;
+      this.refreshFacadeTextures();
     });
 
     this.danfoRearCanvasTex = this.createProceduralDanfoRearTexture();
@@ -313,7 +371,7 @@ export class AgberoRenderer3D {
     this.horizonGroup = this.build3DLagosSkylineAndBridge();
     this.scene.add(this.horizonGroup);
 
-    // 6. Dynamic Curved & Arched 3rd Mainland Bridge Deck, Jersey Barriers & Streetlamps
+    // 6. Dynamic Curved Lagos Highway, Yellow Edge Lines, Black-and-White Kerbs & Bustling Sidewalks
     this.roadMat = new THREE.MeshStandardMaterial({
       map: this.roadTex,
       bumpMap: this.roadBumpTex,
@@ -327,36 +385,44 @@ export class AgberoRenderer3D {
     roadMesh.receiveShadow = true;
     this.scene.add(roadMesh);
 
-    const rumbleTex = this.createHazardRumbleTexture();
+    const sidewalkMat = new THREE.MeshStandardMaterial({
+      map: this.sidewalkTex,
+      bumpMap: this.roadBumpTex,
+      bumpScale: 0.02,
+      roughness: 0.88,
+      metalness: 0.04,
+    });
+    this.leftSidewalkGeo = this.createRibbonGeometry(80);
+    this.rightSidewalkGeo = this.createRibbonGeometry(80);
+    const leftSidewalk = new THREE.Mesh(this.leftSidewalkGeo, sidewalkMat);
+    const rightSidewalk = new THREE.Mesh(this.rightSidewalkGeo, sidewalkMat);
+    leftSidewalk.receiveShadow = true;
+    rightSidewalk.receiveShadow = true;
+    this.scene.add(leftSidewalk, rightSidewalk);
+
     const rumbleMat = new THREE.MeshStandardMaterial({
-      map: rumbleTex,
-      roughness: 0.5,
-      metalness: 0.1,
+      color: '#F5C400',
+      roughness: 0.52,
+      metalness: 0.08,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     this.leftRumbleGeo = this.createRibbonGeometry(80);
     this.rightRumbleGeo = this.createRibbonGeometry(80);
     const leftRumble = new THREE.Mesh(this.leftRumbleGeo, rumbleMat);
     const rightRumble = new THREE.Mesh(this.rightRumbleGeo, rumbleMat);
-    leftRumble.receiveShadow = true;
-    rightRumble.receiveShadow = true;
     this.scene.add(leftRumble, rightRumble);
 
-    const barrierMat = new THREE.MeshStandardMaterial({
-      map: this.barrierTex,
-      bumpMap: this.roadBumpTex,
-      bumpScale: 0.025,
-      roughness: 0.82,
-      metalness: 0.08,
+    const kerbMat = new THREE.MeshStandardMaterial({
+      map: this.kerbTex,
+      roughness: 0.72,
+      metalness: 0.06,
     });
-    barrierMat.name = 'jerseyBarrierMat';
     this.leftBarrierGeo = this.createExtrudedWallGeometry(80);
     this.rightBarrierGeo = this.createExtrudedWallGeometry(80);
-    const leftBarrier = new THREE.Mesh(this.leftBarrierGeo, barrierMat);
-    const rightBarrier = new THREE.Mesh(this.rightBarrierGeo, barrierMat);
-    leftBarrier.castShadow = true;
-    leftBarrier.receiveShadow = true;
-    rightBarrier.castShadow = true;
-    rightBarrier.receiveShadow = true;
+    const leftBarrier = new THREE.Mesh(this.leftBarrierGeo, kerbMat);
+    const rightBarrier = new THREE.Mesh(this.rightBarrierGeo, kerbMat);
     this.scene.add(leftBarrier, rightBarrier);
 
     const railMat = new THREE.MeshStandardMaterial({
@@ -366,12 +432,11 @@ export class AgberoRenderer3D {
     });
     this.leftRailGeo = this.createRibbonGeometry(80);
     this.rightRailGeo = this.createRibbonGeometry(80);
-    this.scene.add(
-      new THREE.Mesh(this.leftRailGeo, railMat),
-      new THREE.Mesh(this.rightRailGeo, railMat)
-    );
+    this.leftRailMesh = new THREE.Mesh(this.leftRailGeo, railMat);
+    this.rightRailMesh = new THREE.Mesh(this.rightRailGeo, railMat);
+    this.scene.add(this.leftRailMesh, this.rightRailMesh);
 
-    this.initStreetlightPolesAndPiers();
+    this.initLagosRoadsideScene();
 
     // 7. Player 3D Okada Motorcycle & Agbero Dispatch Rider
     this.skinPrimaryMat = new THREE.MeshStandardMaterial({
@@ -512,9 +577,12 @@ export class AgberoRenderer3D {
 
   public render(
     engine: AgberoGameEngine,
+    dt = 0.0165,
     isLobbyShowcase = false,
     previewSkinId?: BikeSkinId | null
   ) {
+    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+    this.animClock += safeDt;
     const isBoosting =
       !isLobbyShowcase &&
       (engine.boosterTimeRemaining > 0 || engine.player.slipstreamBoostTimer > 0);
@@ -523,65 +591,71 @@ export class AgberoRenderer3D {
     // 1. Update Stage Atmosphere, Sky Shader & Wetness Roughness
     this.updateStageLighting(stageMod, engine);
 
-    // 2. Scroll PBR Road, Barrier & Water Textures smoothly
+    // 2. Scroll PBR Road, Sidewalk, Kerb & Water Textures smoothly
     const scrollMeters = engine.roadScrollOffset * WORLD_SCALE * 2.15;
     if (this.roadMat.map) {
       this.roadMat.map.offset.y = -(scrollMeters * 0.085);
     }
     this.roadBumpTex.offset.y = -(scrollMeters * 0.15);
-    this.barrierTex.offset.x = scrollMeters * 0.18;
-    this.waterNormalTex.offset.x = engine.elapsedTime * 0.03;
+    this.kerbTex.offset.x = scrollMeters * 0.36;
+    this.sidewalkTex.offset.y = -(scrollMeters * 0.085);
+    this.waterNormalTex.offset.x = this.animClock * 0.03;
     this.waterNormalTex.offset.y = -(scrollMeters * 0.015);
     this.roadMat.roughness = stageMod === 2 ? 0.24 : stageMod === 1 ? 0.44 : 0.62;
     this.roadMat.metalness = stageMod === 2 ? 0.48 : 0.16;
 
-    // 3. Deform 3D Road Deck, Rumble Strips, Concrete Jersey Barriers & Steel Handrails along live Curve & Crest
-    this.updateCurvedHighwayGeometry(engine);
-    this.updateStreetlightsAndPiers(engine, stageMod);
+    // 3. Deform 3D Road Deck, Sidewalks, Yellow Shoulder Lines, Kerbs & Continuous NEPA Wires
+    this.updateCurvedHighwayGeometry(engine, stageMod);
+    this.updateLagosRoadsideBlocks(engine, stageMod, safeDt, isLobbyShowcase);
 
     // Shift distant skyline/bridge tower to align with curved vanishing point
     const horizonPos = this.toWorld3D(ROAD_CENTER_X, -980, engine);
     this.horizonGroup.position.x = horizonPos.x * 0.85;
-    const pulse = 0.45 + 0.55 * Math.sin(engine.elapsedTime * 7);
+    const pulse = 0.45 + 0.55 * Math.sin(this.animClock * 7);
     for (const mat of this.warningBeacons) {
       mat.color.setRGB(1.0, 0.12 * pulse, 0.12 * pulse);
     }
 
     // 4. Update Player 3D Motorcycle, Loadout Skin, Wheel Spin, Lean & Wheelie Pitch
-    this.syncPlayerMotorcycle(engine, isBoosting, isLobbyShowcase, previewSkinId);
+    this.syncPlayerMotorcycle(engine, safeDt, isBoosting, isLobbyShowcase, previewSkinId);
 
-    // 5. Update Camera: Call of Duty-Style Close 3D Loadout Showcase Camera vs Steady 3D Chase Camera
+    // 5. Update Camera: Dt-Smooth Chase Camera with Subtle Turn Carve vs 3D Lobby Showcase
     const playerWorldX = (engine.player.x - ROAD_CENTER_X) * WORLD_SCALE;
     if (isLobbyShowcase) {
-      this.lobbyOrbitAngle += 0.012;
+      this.lobbyOrbitAngle += safeDt * 0.72;
       const swayX = Math.sin(this.lobbyOrbitAngle) * 0.68;
       const targetLobbyY = 1.56 + Math.cos(this.lobbyOrbitAngle * 0.7) * 0.07;
       const targetLobbyZ = 3.45;
-      this.camera.position.x += (playerWorldX + swayX - 0.18 - this.camera.position.x) * 0.09;
-      this.camera.position.y += (targetLobbyY - this.camera.position.y) * 0.09;
-      this.camera.position.z += (targetLobbyZ - this.camera.position.z) * 0.09;
+      const camLerp = 1 - Math.exp(-5.5 * safeDt);
+      this.camera.position.x += (playerWorldX + swayX - 0.18 - this.camera.position.x) * camLerp;
+      this.camera.position.y += (targetLobbyY - this.camera.position.y) * camLerp;
+      this.camera.position.z += (targetLobbyZ - this.camera.position.z) * camLerp;
       this.camera.lookAt(playerWorldX - 0.22, 1.02, -3.2);
     } else {
-      const camTargetX = playerWorldX * 0.62;
-      this.camera.position.x += (camTargetX - this.camera.position.x) * 0.18;
+      const camFollowX = 1 - Math.exp(-13.5 * safeDt);
+      const camFollowYZ = 1 - Math.exp(-9.0 * safeDt);
+      const camTargetX = playerWorldX * 0.68;
+      this.camera.position.x += (camTargetX - this.camera.position.x) * camFollowX;
       const targetCamY = engine.player.isWheelie ? 2.65 : 2.92;
       const targetCamZ = isBoosting ? 6.95 : 6.25;
-      this.camera.position.y += (targetCamY - this.camera.position.y) * 0.14;
-      this.camera.position.z += (targetCamZ - this.camera.position.z) * 0.12;
+      this.camera.position.y += (targetCamY - this.camera.position.y) * camFollowYZ;
+      this.camera.position.z += (targetCamZ - this.camera.position.z) * camFollowYZ;
 
       if (engine.shakeTimeRemaining > 0) {
         const p = engine.shakeTimeRemaining / 0.42;
         const mag = Math.min(0.14, engine.shakeIntensity * 0.007) * p;
-        this.camera.position.x += Math.sin(engine.elapsedTime * 45) * mag;
-        this.camera.position.y += Math.cos(engine.elapsedTime * 38) * mag;
+        this.camera.position.x += Math.sin(this.animClock * 45) * mag;
+        this.camera.position.y += Math.cos(this.animClock * 38) * mag;
       }
 
       const lookAhead = this.toWorld3D(
-        ROAD_CENTER_X + (engine.player.x - ROAD_CENTER_X) * 0.35,
-        -80,
+        ROAD_CENTER_X + (this.camera.position.x / WORLD_SCALE) * 0.45,
+        -95,
         engine
       );
       this.camera.lookAt(lookAhead.x, lookAhead.y + 1.05, -22);
+      // Subtle Dutch bank into motorcycle lane-carve so swerving feels natural & fluid
+      this.camera.rotation.z += -engine.player.tiltAngle * 0.045;
     }
 
     // Move directional shadow frustum with player X
@@ -602,135 +676,381 @@ export class AgberoRenderer3D {
 
   private updateStageLighting(stageMod: number, _engine: AgberoGameEngine) {
     if (stageMod === 0) {
-      // Stage 1: 3rd Mainland Golden Hour Sunset
-      this.skyUniforms.uTopColor.value.set('#0B0617');
-      this.skyUniforms.uMidColor.value.set('#6E1D35');
-      this.skyUniforms.uHorizonColor.value.set('#FF9224');
-      this.skyUniforms.uSunColor.value.set('#FFF6D6');
-      this.sunLight.color.set('#FFB04A');
-      this.hemiLight.color.set('#FFB36B');
-      (this.scene.fog as THREE.FogExp2).color.set('#38182C');
-      this.waterMat.color.set('#22182E');
+      // Stage 1: Ojuelegba Lagos Mainland Warm Pink-Amber Sunset
+      this.skyUniforms.uTopColor.value.set('#3A193C');
+      this.skyUniforms.uMidColor.value.set('#B0435B');
+      this.skyUniforms.uHorizonColor.value.set('#FFA15C');
+      this.skyUniforms.uSunColor.value.set('#FFF5D6');
+      this.sunLight.color.set('#FFB86C');
+      this.hemiLight.color.set('#FFC48C');
+      (this.scene.fog as THREE.FogExp2).color.set('#823A4E');
+      this.waterMat.color.set('#281B34');
     } else if (stageMod === 1) {
-      // Stage 2: Eko Bridge Neon Dusk
-      this.skyUniforms.uTopColor.value.set('#040410');
-      this.skyUniforms.uMidColor.value.set('#261047');
-      this.skyUniforms.uHorizonColor.value.set('#00E5C3');
-      this.skyUniforms.uSunColor.value.set('#E0F2FE');
-      this.sunLight.color.set('#7DD3FC');
-      this.hemiLight.color.set('#A855F7');
-      (this.scene.fog as THREE.FogExp2).color.set('#140E30');
-      this.waterMat.color.set('#0D1330');
+      // Stage 2: Obalende Lagoon Causeway Golden-Violet Dusk
+      this.skyUniforms.uTopColor.value.set('#0E0B24');
+      this.skyUniforms.uMidColor.value.set('#472052');
+      this.skyUniforms.uHorizonColor.value.set('#F59E0B');
+      this.skyUniforms.uSunColor.value.set('#FEF3C7');
+      this.sunLight.color.set('#FCD34D');
+      this.hemiLight.color.set('#C084FC');
+      (this.scene.fog as THREE.FogExp2).color.set('#25163B');
+      this.waterMat.color.set('#12223D');
     } else {
-      // Stage 3: Lekki-Ikoyi Monsoon Storm
-      this.skyUniforms.uTopColor.value.set('#030813');
-      this.skyUniforms.uMidColor.value.set('#122846');
+      // Stage 3: Victoria Island Night Market & Monsoon
+      this.skyUniforms.uTopColor.value.set('#050914');
+      this.skyUniforms.uMidColor.value.set('#142847');
       this.skyUniforms.uHorizonColor.value.set('#38BDF8');
       this.skyUniforms.uSunColor.value.set('#BAE6FD');
       this.sunLight.color.set('#93C5FD');
       this.hemiLight.color.set('#60A5FA');
-      (this.scene.fog as THREE.FogExp2).color.set('#0D1E36');
+      (this.scene.fog as THREE.FogExp2).color.set('#0F1F38');
       this.waterMat.color.set('#0B1D33');
     }
   }
 
-  private updateCurvedHighwayGeometry(engine: AgberoGameEngine) {
+  private updateCurvedHighwayGeometry(engine: AgberoGameEngine, stageMod: number) {
     const segments = 80;
     const minLogY = -1450;
     const maxLogY = 920;
     const halfRoadM = (ROAD_WIDTH * WORLD_SCALE) / 2; // 5.6m
-    const rumbleW = 0.34;
-    const barrierW = 0.62;
-    const barrierH = 0.88;
+    const rumbleW = 0.18;
+    const kerbW = 0.36;
+    const kerbH = 0.21;
+    // Stage 2 narrows outer promenade to 8.6m so the Lagoon water glitters right behind waterfront stalls!
+    const sidewalkW = stageMod === 1 ? 8.6 : 25.5;
+
+    this.leftRailMesh.visible = stageMod === 1;
+    this.rightRailMesh.visible = stageMod === 1;
 
     const roadPos = this.roadRibbonGeo.attributes.position as THREE.BufferAttribute;
+    const lSidePos = this.leftSidewalkGeo.attributes.position as THREE.BufferAttribute;
+    const rSidePos = this.rightSidewalkGeo.attributes.position as THREE.BufferAttribute;
     const lRumPos = this.leftRumbleGeo.attributes.position as THREE.BufferAttribute;
     const rRumPos = this.rightRumbleGeo.attributes.position as THREE.BufferAttribute;
     const lRailPos = this.leftRailGeo.attributes.position as THREE.BufferAttribute;
     const rRailPos = this.rightRailGeo.attributes.position as THREE.BufferAttribute;
+    const wirePos = this.nepaWiresGeo.attributes.position as THREE.BufferAttribute;
 
     for (let i = 0; i <= segments; i++) {
       const t = i / segments;
       const logY = minLogY + (maxLogY - minLogY) * t;
       const c = this.toWorld3D(ROAD_CENTER_X, logY, engine);
 
-      // Road Deck Ribbon
+      // 3-Lane Asphalt Road Deck Ribbon
       roadPos.setXYZ(i * 2, c.x - halfRoadM, c.y, c.z);
       roadPos.setXYZ(i * 2 + 1, c.x + halfRoadM, c.y, c.z);
 
-      // Hazard Rumble Strips
-      lRumPos.setXYZ(i * 2, c.x - halfRoadM, c.y + 0.015, c.z);
-      lRumPos.setXYZ(i * 2 + 1, c.x - halfRoadM + rumbleW, c.y + 0.015, c.z);
+      // Wide Curved Lagos Sidewalks & Market Verges (clean gap from kerb — zero overlap z-fighting!)
+      lSidePos.setXYZ(i * 2, c.x - halfRoadM - kerbW - sidewalkW, c.y + 0.14, c.z);
+      lSidePos.setXYZ(i * 2 + 1, c.x - halfRoadM - kerbW, c.y + 0.16, c.z);
 
-      rRumPos.setXYZ(i * 2, c.x + halfRoadM - rumbleW, c.y + 0.015, c.z);
-      rRumPos.setXYZ(i * 2 + 1, c.x + halfRoadM, c.y + 0.015, c.z);
+      rSidePos.setXYZ(i * 2, c.x + halfRoadM + kerbW, c.y + 0.16, c.z);
+      rSidePos.setXYZ(i * 2 + 1, c.x + halfRoadM + kerbW + sidewalkW, c.y + 0.14, c.z);
 
-      // Top Galvanized Steel Bridge Handrails
-      lRailPos.setXYZ(i * 2, c.x - halfRoadM - barrierW * 0.65, c.y + barrierH + 0.32, c.z);
-      lRailPos.setXYZ(i * 2 + 1, c.x - halfRoadM - barrierW * 0.35, c.y + barrierH + 0.38, c.z);
+      // Crisp Solid Yellow Road-Shoulder Lines (raised + polygonOffset so zero z-fighting!)
+      lRumPos.setXYZ(i * 2, c.x - halfRoadM + 0.08, c.y + 0.025, c.z);
+      lRumPos.setXYZ(i * 2 + 1, c.x - halfRoadM + 0.08 + rumbleW, c.y + 0.025, c.z);
 
-      rRailPos.setXYZ(i * 2, c.x + halfRoadM + barrierW * 0.35, c.y + barrierH + 0.38, c.z);
-      rRailPos.setXYZ(i * 2 + 1, c.x + halfRoadM + barrierW * 0.65, c.y + barrierH + 0.32, c.z);
+      rRumPos.setXYZ(i * 2, c.x + halfRoadM - 0.08 - rumbleW, c.y + 0.025, c.z);
+      rRumPos.setXYZ(i * 2 + 1, c.x + halfRoadM - 0.08, c.y + 0.025, c.z);
 
-      // Extruded 3D Concrete Jersey Barriers (Inner Sloped Face + Top Cap)
+      // Outer Waterfront Guardrails (Visible in Stage 2 Lagoon Causeway)
+      lRailPos.setXYZ(i * 2, c.x - halfRoadM - kerbW - sidewalkW, c.y + 0.86, c.z);
+      lRailPos.setXYZ(i * 2 + 1, c.x - halfRoadM - kerbW - sidewalkW + 0.16, c.y + 0.92, c.z);
+
+      rRailPos.setXYZ(i * 2, c.x + halfRoadM + kerbW + sidewalkW - 0.16, c.y + 0.92, c.z);
+      rRailPos.setXYZ(i * 2 + 1, c.x + halfRoadM + kerbW + sidewalkW, c.y + 0.86, c.z);
+
+      // Continuous Glitch-Free Overhead NEPA Power Cables (2 wires Left + 2 wires Right with catenary sag)
+      const sagPhase = ((logY - engine.roadScrollOffset) / 255) * Math.PI;
+      const wireSag = Math.abs(Math.sin(sagPhase)) * 0.28;
+      const wireY = c.y + 6.18 - wireSag;
+      if (i < segments) {
+        const nextLogY = minLogY + (maxLogY - minLogY) * ((i + 1) / segments);
+        const cNext = this.toWorld3D(ROAD_CENTER_X, nextLogY, engine);
+        const nextSag = Math.abs(Math.sin(((nextLogY - engine.roadScrollOffset) / 255) * Math.PI)) * 0.28;
+        const nextWireY = cNext.y + 6.18 - nextSag;
+        const baseV = i * 8;
+        // Left outer & inner wire
+        wirePos.setXYZ(baseV + 0, c.x - halfRoadM - 0.92, wireY, c.z);
+        wirePos.setXYZ(baseV + 1, cNext.x - halfRoadM - 0.92, nextWireY, cNext.z);
+        wirePos.setXYZ(baseV + 2, c.x - halfRoadM - 1.48, wireY - 0.35, c.z);
+        wirePos.setXYZ(baseV + 3, cNext.x - halfRoadM - 1.48, nextWireY - 0.35, cNext.z);
+        // Right outer & inner wire
+        wirePos.setXYZ(baseV + 4, c.x + halfRoadM + 0.92, wireY, c.z);
+        wirePos.setXYZ(baseV + 5, cNext.x + halfRoadM + 0.92, nextWireY, cNext.z);
+        wirePos.setXYZ(baseV + 6, c.x + halfRoadM + 1.48, wireY - 0.35, c.z);
+        wirePos.setXYZ(baseV + 7, cNext.x + halfRoadM + 1.48, nextWireY - 0.35, cNext.z);
+      }
+
+      // Black-and-White Painted Nigerian Street Kerbs
       this.setExtrudedWallCrossSection(
         this.leftBarrierGeo,
         i,
-        c.x - halfRoadM - barrierW,
+        c.x - halfRoadM - kerbW,
         c.x - halfRoadM,
         c.y,
-        barrierH,
+        kerbH,
         c.z
       );
       this.setExtrudedWallCrossSection(
         this.rightBarrierGeo,
         i,
         c.x + halfRoadM,
-        c.x + halfRoadM + barrierW,
+        c.x + halfRoadM + kerbW,
         c.y,
-        barrierH,
+        kerbH,
         c.z
       );
     }
 
     roadPos.needsUpdate = true;
+    lSidePos.needsUpdate = true;
+    rSidePos.needsUpdate = true;
     lRumPos.needsUpdate = true;
     rRumPos.needsUpdate = true;
     lRailPos.needsUpdate = true;
     rRailPos.needsUpdate = true;
+    wirePos.needsUpdate = true;
     this.leftBarrierGeo.attributes.position.needsUpdate = true;
     this.rightBarrierGeo.attributes.position.needsUpdate = true;
   }
 
-  private updateStreetlightsAndPiers(engine: AgberoGameEngine, stageMod: number) {
-    const polePeriod = 260;
-    const offset = engine.asphaltGrainOffset % polePeriod;
-    const halfRoadM = (ROAD_WIDTH * WORLD_SCALE) / 2;
-    const bulbHex = stageMod === 1 ? '#00F5D4' : '#FFD166';
+  private updateLagosRoadsideBlocks(
+    engine: AgberoGameEngine,
+    stageMod: number,
+    safeDt: number,
+    isLobbyShowcase = false
+  ) {
+    const slotsPerSide = 9;
+    const blockPeriod = 255;
+    const totalLoop = slotsPerSide * blockPeriod; // 2295 logical units (-1450 to +845)
+    const halfRoadM = (ROAD_WIDTH * WORLD_SCALE) / 2; // 5.6m
+    const bulbHex = stageMod === 2 ? '#BAE6FD' : '#FFD166';
+    const fastLerp = 1 - Math.exp(-9.5 * safeDt);
+    const medLerp = 1 - Math.exp(-6.5 * safeDt);
 
-    for (let i = 0; i < this.streetPoles.length; i++) {
-      const logY = -1350 + offset + i * polePeriod;
+    // 1. Scroll & Curve all 18 Optimized Bustling Lagos Roadside Blocks (9 Left, 9 Right — Zero Allocations!)
+    for (const block of this.roadsideBlocks) {
+      const sidePhase = block.side > 0 ? blockPeriod * 0.45 : 0;
+      const wrapped = (engine.roadScrollOffset + block.slotIndex * blockPeriod + sidePhase) % totalLoop;
+      const logY = -1450 + wrapped;
       const c = this.toWorld3D(ROAD_CENTER_X, logY, engine);
-      const item = this.streetPoles[i];
-      item.leftGroup.position.set(c.x - halfRoadM - 0.52, c.y, c.z);
-      item.rightGroup.position.set(c.x + halfRoadM + 0.52, c.y, c.z);
-      item.bulbMatL.color.set(bulbHex);
-      item.bulbMatR.color.set(bulbHex);
+
+      const kerbEdgeX = c.x + block.side * (halfRoadM + 0.36);
+      block.root.position.set(kerbEdgeX, c.y + 0.16, c.z);
+      block.root.rotation.y = -Math.atan(c.curveSlopeX);
+
+      // Smooth horizon emergence so tall buildings never pop abruptly
+      const emerge =
+        logY < -1290 ? Math.max(0.01, Math.min(1, (logY + 1450) / 160)) : 1;
+      block.root.scale.setScalar(emerge);
+
+      // Stage 1 & 3 show dense buildings + market stalls; Stage 2 alternates buildings with Lagoon vistas
+      block.buildingGroup.visible = stageMod !== 1 || block.slotIndex % 2 === 0;
+      block.bulbMat.color.set(bulbHex);
+
+      // Detect block wrap back to horizon so jaywalkers reset cleanly for their next road crossing
+      if (c.z < block.lastWrapZ - 40) {
+        for (const ped of block.pedestrians) {
+          ped.reactedThisPass = false;
+          if (ped.role === 'JAYWALKER') {
+            ped.currentX = -block.side * 1.65;
+          } else if (ped.role === 'ROAD_HAWKER') {
+            ped.currentX = -block.side * 0.52;
+          }
+        }
+      }
+      block.lastWrapZ = c.z;
+
+      // Sway market umbrella canopies & tropical palm fronds in the Lagos breeze
+      const clock = this.animClock;
+      for (let uIdx = 0; uIdx < block.canopies.length; uIdx++) {
+        const can = block.canopies[uIdx];
+        can.rotation.z =
+          block.side * -0.06 +
+          Math.sin(clock * 2.4 + block.slotIndex + uIdx) * 0.045;
+      }
+      for (let fIdx = 0; fIdx < block.palmFronds.length; fIdx++) {
+        const frond = block.palmFronds[fIdx];
+        frond.rotation.x =
+          0.42 + Math.sin(clock * 2.1 + block.slotIndex + fIdx * 0.9) * 0.12;
+      }
+
+      // Billowing charcoal smoke puffs rising from roadside Suya & Mama-Put grills
+      for (const puff of block.smokePuffs) {
+        const cycle = (clock * 0.65 + puff.offsetPhase) % 1;
+        puff.mesh.position.y = 1.05 + cycle * 2.35;
+        puff.mesh.position.x = Math.sin(clock * 1.8 + puff.offsetPhase * 5) * 0.18;
+        const s = 0.45 + cycle * 1.15;
+        puff.mesh.scale.setScalar(s);
+        (puff.mesh.material as THREE.MeshBasicMaterial).opacity =
+          (1 - cycle) * 0.32;
+      }
+
+      // Animate Articulated People & Dynamic Road Interaction
+      const hornActive = engine.hornShockwaveAlpha > 0.05;
+      const playerWorldX = (engine.player.x - ROAD_CENTER_X) * WORLD_SCALE;
+
+      for (const ped of block.pedestrians) {
+        const t = clock * ped.speed + ped.phase;
+
+        if (ped.role === 'JAYWALKER') {
+          const safeThresholdZ = isLobbyShowcase ? -16 : -26;
+          const bikeApproaching = c.z > safeThresholdZ || hornActive;
+          if (!bikeApproaching) {
+            const wanderRoadX =
+              -block.side * (1.25 + 1.1 * (0.5 + 0.5 * Math.sin(t * 0.65)));
+            ped.currentX += (wanderRoadX - ped.currentX) * medLerp;
+            ped.mesh.position.x = ped.currentX;
+            ped.mesh.position.z = ped.baseZ + Math.cos(t * 0.5) * 0.6;
+            const stride = Math.sin(t * 4.8) * 0.65;
+            ped.leftLeg.rotation.x = stride;
+            ped.rightLeg.rotation.x = -stride;
+            ped.leftArm.rotation.x = -stride * 0.8;
+            ped.rightArm.rotation.x = stride * 0.8;
+            ped.leftArm.rotation.z = 0;
+            ped.rightArm.rotation.z = 0;
+            ped.mesh.position.y = Math.abs(Math.cos(t * 4.8)) * 0.06;
+            ped.mesh.rotation.y = block.side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+          } else {
+            const safeSidewalkX = block.side * 0.95;
+            const distToSafe = safeSidewalkX - ped.currentX;
+            ped.currentX += distToSafe * fastLerp;
+            ped.mesh.position.x = ped.currentX;
+
+            if (Math.abs(distToSafe) > 0.22) {
+              const sprint = Math.sin(clock * 18 + ped.phase) * 0.95;
+              ped.leftLeg.rotation.x = sprint;
+              ped.rightLeg.rotation.x = -sprint;
+              ped.leftArm.rotation.x = -2.65 + sprint * 0.25;
+              ped.rightArm.rotation.x = -2.65 - sprint * 0.25;
+              ped.mesh.position.y = Math.abs(Math.cos(clock * 18)) * 0.11;
+              ped.mesh.rotation.y = block.side < 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+
+              if (
+                !isLobbyShowcase &&
+                !ped.reactedThisPass &&
+                c.z > -22 &&
+                c.z < -8 &&
+                Math.abs(playerWorldX - (kerbEdgeX + ped.currentX)) < 3.4 &&
+                clock - this.lastJaywalkShoutTime > 7.5
+              ) {
+                ped.reactedThisPass = true;
+                this.lastJaywalkShoutTime = clock;
+                const shouts = [
+                  'AH! OKADA DEY COME!',
+                  'OBOY EASY O!',
+                  'WAKA JEJE CHAIRMAN!',
+                  'SEE SPEED O!',
+                ];
+                engine.spawnSpeechBubble(
+                  shouts[block.slotIndex % shouts.length],
+                  ROAD_CENTER_X + block.side * (ROAD_WIDTH * 0.42),
+                  PLAYER_LOGIC_Y - 190
+                );
+              }
+            } else {
+              ped.leftLeg.rotation.x = 0;
+              ped.rightLeg.rotation.x = 0;
+              ped.leftArm.rotation.x = 0.2;
+              ped.rightArm.rotation.x = -2.35 + Math.sin(clock * 11) * 0.45;
+              ped.mesh.position.y = 0;
+              ped.mesh.rotation.y = block.side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+            }
+          }
+        } else if (ped.role === 'ROAD_HAWKER') {
+          const stepUp = c.z > (isLobbyShowcase ? -12 : -18) || hornActive;
+          const targetHawkerX = stepUp ? block.side * 0.72 : -block.side * 0.52;
+          ped.currentX += (targetHawkerX - ped.currentX) * fastLerp;
+          ped.mesh.position.x = ped.currentX;
+
+          const walkDir = Math.cos(t * 0.55) >= 0 ? 1 : -1;
+          ped.mesh.position.z = ped.baseZ + Math.sin(t * 0.55) * ped.walkRangeZ;
+          const stride = Math.sin(t * 5.6) * 0.68;
+          ped.leftLeg.rotation.x = stride;
+          ped.rightLeg.rotation.x = -stride;
+          ped.leftArm.rotation.x = -2.55;
+          ped.leftArm.rotation.z = 0.35;
+          ped.rightArm.rotation.x = -1.1 + Math.sin(t * 6.5) * 0.45;
+          ped.mesh.position.y = Math.abs(Math.cos(t * 5.6)) * 0.065;
+          ped.mesh.rotation.y = walkDir > 0 ? 0 : Math.PI;
+        } else if (ped.role === 'DANFO_HAILER') {
+          const leanBack = c.z > -12 && c.z < 4;
+          const targetHailX = leanBack ? block.side * 0.55 : block.side * 0.18;
+          ped.currentX += (targetHailX - ped.currentX) * fastLerp;
+          ped.mesh.position.x = ped.currentX;
+          ped.leftLeg.rotation.x = 0;
+          ped.rightLeg.rotation.x = 0;
+          ped.leftArm.rotation.x = 0.15;
+          ped.rightArm.rotation.x = -2.45 + Math.sin(t * 8.5) * 0.55;
+          ped.mesh.position.y = Math.abs(Math.sin(t * 4.2)) * 0.04;
+          ped.mesh.rotation.y = block.side < 0 ? Math.PI * 0.42 : -Math.PI * 0.42;
+        } else if (ped.role === 'LASTMA') {
+          ped.leftLeg.rotation.x = 0;
+          ped.rightLeg.rotation.x = 0;
+          ped.leftArm.rotation.x = -1.55 + Math.sin(t * 5.2) * 0.65;
+          ped.rightArm.rotation.x = -1.55 + Math.cos(t * 5.2) * 0.75;
+          ped.rightArm.rotation.z = -0.35;
+          ped.mesh.rotation.y =
+            (block.side < 0 ? Math.PI * 0.45 : -Math.PI * 0.45) +
+            Math.sin(t * 1.4) * 0.35;
+        } else if (ped.role === 'WHEELBARROW') {
+          const wDir = Math.cos(t * 0.5) >= 0 ? 1 : -1;
+          ped.mesh.position.z = ped.baseZ + Math.sin(t * 0.5) * ped.walkRangeZ;
+          const stride = Math.sin(t * 5.2) * 0.6;
+          ped.leftLeg.rotation.x = stride;
+          ped.rightLeg.rotation.x = -stride;
+          ped.leftArm.rotation.x = -1.15;
+          ped.rightArm.rotation.x = -1.15;
+          ped.mesh.position.y = Math.abs(Math.cos(t * 5.2)) * 0.05;
+          ped.mesh.rotation.y = wDir > 0 ? 0 : Math.PI;
+        } else {
+          ped.leftLeg.rotation.x = Math.sin(t * 1.8) * 0.12;
+          ped.rightLeg.rotation.x = -Math.sin(t * 1.8) * 0.12;
+          ped.leftArm.rotation.x = -0.45 + Math.sin(t * 3.8) * 0.35;
+          ped.rightArm.rotation.x = -0.65 + Math.cos(t * 4.2) * 0.45;
+          ped.mesh.position.y = Math.abs(Math.sin(t * 2.6)) * 0.035;
+          ped.mesh.rotation.y =
+            Math.sin(t * 1.1) * 0.55 + (block.side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
+        }
+      }
     }
 
+    // 2. Animate Circling / Soaring Lagos Sky Birds Overhead
+    const bClock = this.animClock;
+    for (const bird of this.skyBirds) {
+      bird.group.position.z += bird.speedZ * safeDt;
+      if (bird.group.position.z > 8) {
+        bird.group.position.z = -125 - (bird.swayPhase * 7) % 35;
+      }
+      bird.group.position.x =
+        bird.baseX + Math.sin(bClock * 0.65 + bird.swayPhase) * 9.5;
+      bird.group.position.y =
+        bird.baseY + Math.cos(bClock * 1.1 + bird.swayPhase) * 1.1;
+      const flap = Math.sin(bClock * 11 + bird.swayPhase) * 0.58;
+      bird.leftWing.rotation.z = flap;
+      bird.rightWing.rotation.z = -flap;
+    }
+
+    // 3. Causeway Piers (Visible underneath during Stage 2 Lagoon Causeway)
     const pierPeriod = 360;
     const pierOff = engine.asphaltGrainOffset % pierPeriod;
     for (let i = 0; i < this.bridgePiers.length; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const idx = Math.floor(i / 2);
-      const logY = -1350 + pierOff + idx * pierPeriod;
-      const c = this.toWorld3D(ROAD_CENTER_X, logY, engine);
-      this.bridgePiers[i].position.set(c.x + side * (halfRoadM + 0.3), c.y - 2.2, c.z);
+      this.bridgePiers[i].visible = stageMod === 1;
+      if (stageMod === 1) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const idx = Math.floor(i / 2);
+        const logY = -1350 + pierOff + idx * pierPeriod;
+        const c = this.toWorld3D(ROAD_CENTER_X, logY, engine);
+        this.bridgePiers[i].position.set(c.x + side * (halfRoadM + 8.5), c.y - 2.2, c.z);
+      }
     }
   }
 
   private syncPlayerMotorcycle(
     engine: AgberoGameEngine,
+    safeDt: number,
     isBoosting: boolean,
     isLobbyShowcase = false,
     previewSkinId?: BikeSkinId | null
@@ -754,16 +1074,17 @@ export class AgberoRenderer3D {
     }
 
     const pWorld = this.toWorld3D(engine.player.x, engine.player.y, engine);
-    const engineVib = Math.sin(engine.player.bobPhase * 0.5) * (isLobbyShowcase ? 0.004 : 0.012);
+    const engineVib = Math.sin(engine.player.bobPhase * 0.5) * (isLobbyShowcase ? 0.004 : 0.008);
     this.playerGroup.position.set(pWorld.x, pWorld.y + engineVib, 0);
 
-    // Lean into turns & pitch upward during 2X One-Wheelie Stunt!
-    this.bikeBodyGroup.rotation.z = isLobbyShowcase ? 0 : -engine.player.tiltAngle * 0.92;
+    // Smooth Tire-Contact Motorcycle Lean & Subtle Nose Yaw (never skews the photorealistic bike!)
+    this.bikeBodyGroup.rotation.z = isLobbyShowcase ? 0 : -engine.player.tiltAngle * 0.82;
     this.bikeBodyGroup.rotation.y = isLobbyShowcase
       ? Math.sin(this.lobbyOrbitAngle) * 0.14
-      : -engine.player.tiltAngle * 0.25;
+      : -engine.player.tiltAngle * 0.07;
     const targetPitch = !isLobbyShowcase && engine.player.isWheelie ? 0.42 : 0;
-    this.bikeBodyGroup.rotation.x += (targetPitch - this.bikeBodyGroup.rotation.x) * 0.22;
+    const pitchLerp = 1 - Math.exp(-14 * safeDt);
+    this.bikeBodyGroup.rotation.x += (targetPitch - this.bikeBodyGroup.rotation.x) * pitchLerp;
 
     // Spin 3D rubber tires cleanly
     const wheelAngle = -(engine.roadScrollOffset * 0.08);
@@ -1459,6 +1780,12 @@ export class AgberoRenderer3D {
     rearBumper.position.set(0, 0.45, len / 2 - 0.02);
     group.add(rearBumper);
 
+    // Authentic Lagos Danfo Roof Rack loaded with "Ghana-Must-Go" bags, blue water drum & cartons!
+    const danfoIdx = this.danfoPoolCount++;
+    if (danfoIdx % 4 !== 3) {
+      group.add(this.buildDanfoRoofRack3D(w, h, len, danfoIdx));
+    }
+
     for (const sx of [-1, 1]) {
       // Flared 3D Wheel Arch Lips along the side body
       for (const sz of [-len * 0.31, len * 0.31]) {
@@ -1487,9 +1814,12 @@ export class AgberoRenderer3D {
         transparent: true,
         opacity: 0.62,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       })
     );
-    aoShadow.position.set(0, 0.02, 0);
+    aoShadow.position.set(0, 0.032, 0);
     group.add(aoShadow);
 
     // 4 Real 3D Rubber Wheels with Steel Hubs
@@ -1511,15 +1841,18 @@ export class AgberoRenderer3D {
       }
     }
 
-    // Subtle glowing emissive brake light accents positioned over the photo tail-lights
+    // Subtle glowing emissive brake light accents positioned cleanly clear of rear panel
     const brakeMat = new THREE.MeshBasicMaterial({
       color: '#FF2A2A',
       transparent: true,
       opacity: 0.5,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     for (const sx of [-w * 0.33, w * 0.33]) {
       const tail = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.12), brakeMat);
-      tail.position.set(sx, 0.82, len / 2 + 0.015);
+      tail.position.set(sx, 0.82, len / 2 + 0.05);
       group.add(tail);
     }
 
@@ -2014,44 +2347,746 @@ export class AgberoRenderer3D {
     return group;
   }
 
-  private initStreetlightPolesAndPiers() {
-    const poleMat = new THREE.MeshStandardMaterial({
-      color: '#334155',
-      roughness: 0.42,
-      metalness: 0.82,
+  private buildDanfoRoofRack3D(
+    w: number,
+    h: number,
+    len: number,
+    variantSeed: number
+  ): THREE.Group {
+    const rack = new THREE.Group();
+    const roofY = h + 0.27;
+    const rackW = w * 0.76;
+    const rackL = len * 0.62;
+
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: '#18181F',
+      roughness: 0.55,
+      metalness: 0.7,
     });
 
-    for (let i = 0; i < 10; i++) {
-      const leftGroup = new THREE.Group();
-      const rightGroup = new THREE.Group();
-
-      const bulbMatL = new THREE.MeshBasicMaterial({ color: '#FFD166' });
-      const bulbMatR = new THREE.MeshBasicMaterial({ color: '#FFD166' });
-
-      for (const [grp, dir, bMat] of [
-        [leftGroup, 1, bulbMatL],
-        [rightGroup, -1, bulbMatR],
-      ] as const) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 5.2, 8), poleMat);
-        post.position.y = 2.6;
-        grp.add(post);
-
-        const arm = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.05, 0.06, 2.1, 8).rotateZ(Math.PI / 2),
-          poleMat
-        );
-        arm.position.set(dir * 1.0, 5.15, 0);
-        grp.add(arm);
-
-        const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.22), bMat);
-        head.position.set(dir * 1.95, 5.1, 0);
-        grp.add(head);
-      }
-
-      this.scene.add(leftGroup, rightGroup);
-      this.streetPoles.push({ leftGroup, rightGroup, bulbMatL, bulbMatR });
+    // Perimeter tubular steel rack rails
+    for (const sx of [-rackW / 2, rackW / 2]) {
+      const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, rackL), steelMat);
+      sideRail.position.set(sx, roofY + 0.07, 0.08);
+      rack.add(sideRail);
+    }
+    for (const sz of [-rackL / 2 + 0.08, rackL / 2 + 0.08]) {
+      const endRail = new THREE.Mesh(new THREE.BoxGeometry(rackW, 0.14, 0.05), steelMat);
+      endRail.position.set(0, roofY + 0.07, sz);
+      rack.add(endRail);
     }
 
+    // Iconic Checkered "Ghana-Must-Go" Woven Bag(s)
+    const bagMat = new THREE.MeshStandardMaterial({
+      map: this.ghanaBagTex,
+      roughness: 0.62,
+      metalness: 0.05,
+    });
+    const bag1 = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.44, 0.54), bagMat);
+    bag1.position.set(-0.34, roofY + 0.22, -0.22);
+    bag1.rotation.y = 0.08;
+    bag1.castShadow = true;
+    rack.add(bag1);
+
+    if (variantSeed % 2 === 0) {
+      const bag2 = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.38, 0.48), bagMat);
+      bag2.position.set(-0.28, roofY + 0.19, 0.42);
+      bag2.rotation.y = -0.12;
+      bag2.castShadow = true;
+      rack.add(bag2);
+    }
+
+    // Bright Blue Plastic Lagos Water Drum strapped horizontally
+    const drumMat = new THREE.MeshStandardMaterial({
+      color: '#1D4ED8',
+      roughness: 0.35,
+      metalness: 0.12,
+    });
+    const drum = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.22, 0.72, 12),
+      drumMat
+    );
+    drum.rotation.x = Math.PI / 2;
+    drum.position.set(0.38, roofY + 0.22, 0.32);
+    drum.castShadow = true;
+    rack.add(drum);
+
+    // Kraft Cardboard Market Carton
+    const cartonMat = new THREE.MeshStandardMaterial({
+      color: '#C28E5C',
+      roughness: 0.85,
+    });
+    const carton = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.34, 0.5), cartonMat);
+    carton.position.set(0.32, roofY + 0.17, -0.34);
+    carton.castShadow = true;
+    rack.add(carton);
+
+    return rack;
+  }
+
+  private initLagosRoadsideScene() {
+    // Shared Materials & Geometries for 60fps Mobile Performance
+    const woodPoleMat = new THREE.MeshStandardMaterial({
+      color: '#4A3B32',
+      roughness: 0.88,
+      metalness: 0.08,
+    });
+    const metalArmMat = new THREE.MeshStandardMaterial({
+      color: '#334155',
+      roughness: 0.45,
+      metalness: 0.75,
+    });
+    const roofRustMat = new THREE.MeshStandardMaterial({
+      color: '#6E3326',
+      roughness: 0.78,
+      metalness: 0.25,
+    });
+    const darkTrimMat = new THREE.MeshStandardMaterial({
+      color: '#181820',
+      roughness: 0.8,
+    });
+    const tableWoodMat = new THREE.MeshStandardMaterial({
+      color: '#784B2A',
+      roughness: 0.86,
+    });
+    const skinToneMat = new THREE.MeshStandardMaterial({
+      color: '#4A2C1D',
+      roughness: 0.7,
+    });
+
+    const umbrellaMats = [
+      new THREE.MeshStandardMaterial({
+        map: this.createUmbrellaCanopyTexture('#1E3A8A', '#FACC15'),
+        side: THREE.DoubleSide,
+        roughness: 0.65,
+      }),
+      new THREE.MeshStandardMaterial({
+        map: this.createUmbrellaCanopyTexture('#15803D', '#F8FAFC'),
+        side: THREE.DoubleSide,
+        roughness: 0.65,
+      }),
+      new THREE.MeshStandardMaterial({
+        map: this.createUmbrellaCanopyTexture('#DC2626', '#F8FAFC'),
+        side: THREE.DoubleSide,
+        roughness: 0.65,
+      }),
+      new THREE.MeshStandardMaterial({
+        map: this.createUmbrellaCanopyTexture('#581C87', '#FACC15'),
+        side: THREE.DoubleSide,
+        roughness: 0.65,
+      }),
+    ];
+
+    const shirtColors = ['#0D9488', '#EAB308', '#F8FAFC', '#DC2626', '#2563EB', '#9333EA'];
+    const shirtMats = shirtColors.map(
+      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.72 })
+    );
+    const pantsMat = new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.85 });
+
+    const shopSigns = [
+      { title: 'OJUELEGBA', sub: 'Phone Village', bg: '#4C1D95', fg: '#FACC15' },
+      { title: 'POS • TRANSFER', sub: 'Instant Cash Out', bg: '#FACC15', fg: '#0F172A' },
+      { title: 'MAMA PUT', sub: 'Jollof • Amala • Grill', bg: '#991B1B', fg: '#FEF3C7' },
+      { title: 'GLOBAL TECH', sub: 'Phones & Spares', bg: '#1E3A8A', fg: '#F8FAFC' },
+      { title: 'RECHARGE CARD', sub: 'Data • Cables • POS', bg: '#14532D', fg: '#FACC15' },
+      { title: 'SUYA & DRINKS', sub: 'Chilled Minerals', bg: '#7C2D12', fg: '#FDE68A' },
+    ];
+    const shopSignMats = shopSigns.map(
+      (s) =>
+        new THREE.MeshStandardMaterial({
+          map: this.createShopSignTexture(s.title, s.sub, s.bg, s.fg),
+          roughness: 0.45,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        })
+    );
+
+    const aptTints = ['#FFF6EA', '#EBD5C1', '#DCEBF2', '#F3D9DC'];
+    const sharedAptMats = aptTints.map((tint) => {
+      const m = new THREE.MeshStandardMaterial({
+        map: this.apartmentTex,
+        color: tint,
+        roughness: 0.78,
+        metalness: 0.06,
+      });
+      m.name = 'lagosApartmentMat';
+      return m;
+    });
+    const sharedAptSideMats = aptTints.map(
+      (tint) => new THREE.MeshStandardMaterial({ color: tint, roughness: 0.85 })
+    );
+    const sharedShopMat = new THREE.MeshStandardMaterial({
+      map: this.shopfrontTex,
+      roughness: 0.72,
+      metalness: 0.1,
+    });
+    sharedShopMat.name = 'lagosShopfrontMat';
+    const sharedPlasterSide = new THREE.MeshStandardMaterial({
+      color: '#D6B89C',
+      roughness: 0.85,
+    });
+    const sharedCreamPlaster = new THREE.MeshStandardMaterial({
+      color: '#E7D4BC',
+      roughness: 0.84,
+    });
+    const sharedPenthouseMat = new THREE.MeshStandardMaterial({
+      color: '#2563EB',
+      roughness: 0.75,
+    });
+    const sharedContainerMats = ['#B91C1C', '#D97706', '#15803D'].map(
+      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, metalness: 0.35 })
+    );
+    const sharedHouseMat = new THREE.MeshStandardMaterial({
+      color: '#F1F5F9',
+      roughness: 0.82,
+    });
+    const sharedGreenShutterMat = new THREE.MeshStandardMaterial({
+      color: '#14532D',
+      roughness: 0.7,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const sharedCrateMats = ['#EF4444', '#22C55E', '#FACC15'].map(
+      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.65 })
+    );
+    const sharedEmberMat = new THREE.MeshBasicMaterial({ color: '#FF5500' });
+    const sharedFrondMat = new THREE.MeshStandardMaterial({
+      color: '#15803D',
+      roughness: 0.65,
+      side: THREE.DoubleSide,
+    });
+    const sharedLastmaShirt = new THREE.MeshStandardMaterial({
+      color: '#EAB308',
+      roughness: 0.65,
+    });
+    const sharedTrayMats = [
+      new THREE.MeshStandardMaterial({ color: '#1D4ED8', roughness: 0.5 }),
+      new THREE.MeshStandardMaterial({ color: '#EAB308', roughness: 0.5 }),
+    ];
+    const sharedGoodsMat = new THREE.MeshStandardMaterial({
+      color: '#FEF08A',
+      roughness: 0.7,
+    });
+    const sharedBeretMat = new THREE.MeshStandardMaterial({
+      color: '#7F1D1D',
+      roughness: 0.6,
+    });
+    const sharedBarrowMat = new THREE.MeshStandardMaterial({
+      color: '#15803D',
+      roughness: 0.55,
+    });
+    const sharedSackMat = new THREE.MeshStandardMaterial({
+      color: '#D6B88A',
+      roughness: 0.85,
+    });
+
+    // Shared Low-Poly Geometries
+    const poleGeo = new THREE.CylinderGeometry(0.08, 0.11, 6.3, 7);
+    const crossBarGeo = new THREE.BoxGeometry(1.05, 0.08, 0.08);
+    const lampArmGeo = new THREE.CylinderGeometry(0.035, 0.045, 1.5, 6).rotateZ(Math.PI / 2);
+    const lampHeadGeo = new THREE.BoxGeometry(0.34, 0.1, 0.18);
+    const uPoleGeo = new THREE.CylinderGeometry(0.035, 0.035, 2.45, 6);
+    const canopyGeo = new THREE.ConeGeometry(1.48, 0.56, 8, 1, true);
+    const stallCounterGeo = new THREE.BoxGeometry(1.12, 0.8, 1.52);
+    const crateClusterGeo = new THREE.BoxGeometry(0.46, 0.28, 0.82);
+    const puffGeo = new THREE.SphereGeometry(0.24, 6, 5);
+    const frondLeafGeo = new THREE.PlaneGeometry(0.48, 2.15);
+
+    // Create 9 Left + 9 Right Optimized Bustling Lagos Street Blocks (Zero Duplicate Shaders, Zero Z-Fighting!)
+    for (const side of [-1, 1] as const) {
+      for (let slot = 0; slot < 9; slot++) {
+        const seed = slot * 7 + (side > 0 ? 3 : 0);
+        const root = new THREE.Group();
+        const buildingGroup = new THREE.Group();
+        const marketGroup = new THREE.Group();
+        root.add(buildingGroup, marketGroup);
+
+        // 1. NEPA Wooden Utility Pole + Double Crossbars + Streetlamp
+        const poleX = side * 0.92;
+        const pole = new THREE.Mesh(poleGeo, woodPoleMat);
+        pole.position.set(poleX, 3.15, -2.2);
+        root.add(pole);
+
+        for (const barY of [5.8, 6.18]) {
+          const crossBar = new THREE.Mesh(crossBarGeo, woodPoleMat);
+          crossBar.position.set(poleX, barY, -2.2);
+          root.add(crossBar);
+        }
+
+        const lampArm = new THREE.Mesh(lampArmGeo, metalArmMat);
+        lampArm.position.set(poleX - side * 0.68, 5.2, -2.2);
+        root.add(lampArm);
+
+        const bulbMat = new THREE.MeshBasicMaterial({ color: '#FFD166' });
+        const lampHead = new THREE.Mesh(lampHeadGeo, bulbMat);
+        lampHead.position.set(poleX - side * 1.35, 5.15, -2.2);
+        root.add(lampHead);
+
+        // 2. Architectural Lagos Buildings (Clean 3D Protruding Signs — Zero Coplanar Z-Fighting!)
+        const archetype = (slot + (side > 0 ? 2 : 0)) % 5;
+
+        if (archetype === 0 || archetype === 2) {
+          const bW = 7.6;
+          const bH = archetype === 0 ? 9.6 : 12.2;
+          const bD = 7.2;
+          const tintIdx = seed % aptTints.length;
+          const bldg = new THREE.Mesh(new THREE.BoxGeometry(bD, bH, bW), [
+            sharedAptMats[tintIdx],
+            sharedAptMats[tintIdx],
+            roofRustMat,
+            darkTrimMat,
+            sharedAptSideMats[tintIdx],
+            sharedAptSideMats[tintIdx],
+          ]);
+          bldg.position.set(side * (4.8 + bD / 2), bH / 2, 0);
+          buildingGroup.add(bldg);
+
+          if (slot % 3 === 0) {
+            const topPent = new THREE.Mesh(
+              new THREE.BoxGeometry(bD * 0.72, 2.4, bW * 0.72),
+              sharedPenthouseMat
+            );
+            topPent.position.set(side * (4.8 + bD / 2), bH + 1.2, 0);
+            buildingGroup.add(topPent);
+          } else {
+            const waterTank = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.58, 0.58, 1.35, 8),
+              darkTrimMat
+            );
+            waterTank.position.set(side * (5.8 + bD * 0.35), bH + 0.68, -1.1);
+            buildingGroup.add(waterTank);
+          }
+
+          const signMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(0.24, 1.05, 3.8),
+            shopSignMats[seed % shopSignMats.length]
+          );
+          signMesh.position.set(side * 4.62, 3.1, 0.4);
+          buildingGroup.add(signMesh);
+        } else if (archetype === 1) {
+          const sW = 8.0;
+          const sH = 4.6;
+          const sD = 5.6;
+          const shopBox = new THREE.Mesh(new THREE.BoxGeometry(sD, sH, sW), [
+            sharedShopMat,
+            sharedShopMat,
+            roofRustMat,
+            darkTrimMat,
+            sharedPlasterSide,
+            sharedPlasterSide,
+          ]);
+          shopBox.position.set(side * (4.5 + sD / 2), sH / 2, 0);
+          buildingGroup.add(shopBox);
+
+          const roofPrism = new THREE.Mesh(
+            new THREE.ConeGeometry(sD * 0.76, 1.65, 4).rotateY(Math.PI / 4),
+            roofRustMat
+          );
+          roofPrism.scale.set(1, 1, sW / sD);
+          roofPrism.position.set(side * (4.5 + sD / 2), sH + 0.82, 0);
+          buildingGroup.add(roofPrism);
+
+          // 3D Signboard box cleanly stepped 0.20m forward of shopfront wall (zero z-fighting!)
+          const signBoard = new THREE.Mesh(
+            new THREE.BoxGeometry(0.22, 1.22, 4.5),
+            shopSignMats[seed % shopSignMats.length]
+          );
+          signBoard.position.set(side * 4.32, 3.65, 0);
+          buildingGroup.add(signBoard);
+        } else if (archetype === 3) {
+          const cW = 7.4;
+          const cH = 5.8;
+          const cD = 6.8;
+          const hall = new THREE.Mesh(new THREE.BoxGeometry(cD, cH, cW), sharedCreamPlaster);
+          hall.position.set(side * (4.9 + cD / 2), cH / 2, 0);
+          buildingGroup.add(hall);
+
+          for (const wz of [-2.1, 0, 2.1]) {
+            const win = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.2, 0.95), darkTrimMat);
+            win.position.set(side * 4.82, 3.1, wz);
+            buildingGroup.add(win);
+          }
+
+          const pitchedRoof = new THREE.Mesh(
+            new THREE.ConeGeometry(cD * 0.78, 2.5, 4).rotateY(Math.PI / 4),
+            roofRustMat
+          );
+          pitchedRoof.scale.set(1, 1, cW / cD);
+          pitchedRoof.position.set(side * (4.9 + cD / 2), cH + 1.25, 0);
+          buildingGroup.add(pitchedRoof);
+
+          const vCross = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.1, 0.16), tableWoodMat);
+          vCross.position.set(side * 4.68, cH + 0.55, 0);
+          const hCross = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.68), tableWoodMat);
+          hCross.position.set(side * 4.68, cH + 0.72, 0);
+          buildingGroup.add(vCross, hCross);
+        } else {
+          const container = new THREE.Mesh(
+            new THREE.BoxGeometry(2.6, 2.55, 3.8),
+            sharedContainerMats[seed % sharedContainerMats.length]
+          );
+          container.position.set(side * 5.2, 1.28, -1.2);
+          buildingGroup.add(container);
+
+          const posSign = new THREE.Mesh(
+            new THREE.BoxGeometry(0.22, 0.78, 3.4),
+            shopSignMats[1]
+          );
+          posSign.position.set(side * 3.74, 2.55, -1.2);
+          buildingGroup.add(posSign);
+
+          const house = new THREE.Mesh(new THREE.BoxGeometry(6.2, 6.4, 4.4), sharedHouseMat);
+          house.position.set(side * 7.6, 3.2, 2.2);
+          buildingGroup.add(house);
+
+          for (const wz of [1.1, 3.1]) {
+            const shutter = new THREE.Mesh(
+              new THREE.BoxGeometry(0.2, 1.65, 1.1),
+              sharedGreenShutterMat
+            );
+            shutter.position.set(side * 4.42, 3.1, wz);
+            buildingGroup.add(shutter);
+          }
+        }
+
+        // 3. Streamlined Market Umbrellas, Display Counters, Suya Smoke & Swaying Palms
+        const canopies: THREE.Mesh[] = [];
+        const palmFronds: THREE.Object3D[] = [];
+        const smokePuffs: Array<{ mesh: THREE.Mesh; offsetPhase: number }> = [];
+
+        const stallCount = slot % 2 === 0 ? 2 : 1;
+        for (let u = 0; u < stallCount; u++) {
+          const uz = stallCount === 2 ? (u === 0 ? -2.4 : 2.3) : 0.4;
+          const ux = side * (2.35 + (u % 2) * 0.45);
+
+          const stallGrp = new THREE.Group();
+          stallGrp.position.set(ux, 0, uz);
+
+          const uPole = new THREE.Mesh(uPoleGeo, metalArmMat);
+          uPole.position.y = 1.22;
+          stallGrp.add(uPole);
+
+          const canopy = new THREE.Mesh(
+            canopyGeo,
+            umbrellaMats[(seed + u) % umbrellaMats.length]
+          );
+          canopy.position.y = 2.38;
+          canopy.rotation.z = side * -0.06;
+          stallGrp.add(canopy);
+          canopies.push(canopy);
+
+          const counter = new THREE.Mesh(stallCounterGeo, tableWoodMat);
+          counter.position.y = 0.4;
+          stallGrp.add(counter);
+
+          const crates = new THREE.Mesh(
+            crateClusterGeo,
+            sharedCrateMats[(seed + u) % sharedCrateMats.length]
+          );
+          crates.position.y = 0.94;
+          stallGrp.add(crates);
+
+          marketGroup.add(stallGrp);
+        }
+
+        if (slot % 2 === 0) {
+          const grillGrp = new THREE.Group();
+          grillGrp.position.set(side * 1.65, 0, -0.35);
+          const drumBody = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.34, 0.34, 0.78, 8),
+            darkTrimMat
+          );
+          drumBody.position.y = 0.42;
+          grillGrp.add(drumBody);
+
+          const embers = new THREE.Mesh(
+            new THREE.CircleGeometry(0.3, 8).rotateX(-Math.PI / 2),
+            sharedEmberMat
+          );
+          embers.position.y = 0.83;
+          grillGrp.add(embers);
+
+          for (let sp = 0; sp < 2; sp++) {
+            const puffMat = new THREE.MeshBasicMaterial({
+              color: '#E2E8F0',
+              transparent: true,
+              opacity: 0.26,
+              depthWrite: false,
+            });
+            const puff = new THREE.Mesh(puffGeo, puffMat);
+            puff.position.set(0, 1.1 + sp * 0.8, 0);
+            grillGrp.add(puff);
+            smokePuffs.push({ mesh: puff, offsetPhase: sp * 0.5 + slot * 0.17 });
+          }
+          marketGroup.add(grillGrp);
+        } else {
+          const palmGrp = new THREE.Group();
+          palmGrp.position.set(side * 3.85, 0, 2.9);
+          const trunk = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.11, 0.19, 5.4, 6),
+            woodPoleMat
+          );
+          trunk.position.y = 2.7;
+          trunk.rotation.z = -side * 0.08;
+          palmGrp.add(trunk);
+
+          for (let f = 0; f < 5; f++) {
+            const pivot = new THREE.Group();
+            pivot.position.set(-side * 0.22, 5.35, 0);
+            pivot.rotation.y = (f / 5) * Math.PI * 2;
+            const leaf = new THREE.Mesh(frondLeafGeo, sharedFrondMat);
+            leaf.rotation.x = Math.PI / 2;
+            leaf.position.set(0, -0.15, 1.05);
+            pivot.add(leaf);
+            palmGrp.add(pivot);
+            palmFronds.push(pivot);
+          }
+          marketGroup.add(palmGrp);
+        }
+
+        // 4. Lively, Articulated Lagosians Interacting Directly With the Road & Sidewalk!
+        const pedMaterials = {
+          trayMats: sharedTrayMats,
+          goodsMat: sharedGoodsMat,
+          beretMat: sharedBeretMat,
+          barrowMat: sharedBarrowMat,
+          sackMat: sharedSackMat,
+        };
+        const peds: Array<{
+          mesh: THREE.Group;
+          leftLeg: THREE.Object3D;
+          rightLeg: THREE.Object3D;
+          leftArm: THREE.Object3D;
+          rightArm: THREE.Object3D;
+          role: 'JAYWALKER' | 'ROAD_HAWKER' | 'DANFO_HAILER' | 'LASTMA' | 'WHEELBARROW' | 'MARKET';
+          baseX: number;
+          currentX: number;
+          baseZ: number;
+          walkRangeZ: number;
+          speed: number;
+          phase: number;
+          reactedThisPass: boolean;
+        }> = [];
+
+        // A) Market Trader by Stall
+        const mPx = side * 1.95;
+        const mPz = -1.7;
+        const marketRig = this.buildPedestrian3D(
+          skinToneMat,
+          shirtMats[seed % shirtMats.length],
+          pantsMat,
+          'NONE',
+          seed,
+          pedMaterials
+        );
+        marketRig.mesh.position.set(mPx, 0, mPz);
+        marketGroup.add(marketRig.mesh);
+        peds.push({
+          ...marketRig,
+          role: 'MARKET',
+          baseX: mPx,
+          currentX: mPx,
+          baseZ: mPz,
+          walkRangeZ: 0,
+          speed: 1.8,
+          phase: seed * 1.3,
+          reactedThisPass: false,
+        });
+
+        // B) Road-Shoulder Street Hawker jogging along the asphalt edge!
+        const initHawkerX = -side * 0.52;
+        const hawkerRig = this.buildPedestrian3D(
+          skinToneMat,
+          shirtMats[(seed + 2) % shirtMats.length],
+          pantsMat,
+          'HEAD_TRAY',
+          seed,
+          pedMaterials
+        );
+        hawkerRig.mesh.position.set(initHawkerX, 0, 0.5);
+        marketGroup.add(hawkerRig.mesh);
+        peds.push({
+          ...hawkerRig,
+          role: 'ROAD_HAWKER',
+          baseX: initHawkerX,
+          currentX: initHawkerX,
+          baseZ: 0.5,
+          walkRangeZ: 3.1,
+          speed: 1.65,
+          phase: slot * 0.9,
+          reactedThisPass: false,
+        });
+
+        // C) Commuter at the Kerb waving down Danfos
+        const hailX = side * 0.18;
+        const hailZ = -2.8;
+        const hailRig = this.buildPedestrian3D(
+          skinToneMat,
+          shirtMats[(seed + 4) % shirtMats.length],
+          pantsMat,
+          'NONE',
+          seed + 4,
+          pedMaterials
+        );
+        hailRig.mesh.position.set(hailX, 0, hailZ);
+        marketGroup.add(hailRig.mesh);
+        peds.push({
+          ...hailRig,
+          role: 'DANFO_HAILER',
+          baseX: hailX,
+          currentX: hailX,
+          baseZ: hailZ,
+          walkRangeZ: 0,
+          speed: 1.9,
+          phase: seed * 0.6,
+          reactedThisPass: false,
+        });
+
+        // D) Interactive Road Jaywalkers, LASTMA Officer, or Wheelbarrow Pusher
+        if (slot % 2 === (side > 0 ? 1 : 0)) {
+          const jayX = -side * 1.65;
+          const jayZ = 1.9;
+          const jayRig = this.buildPedestrian3D(
+            skinToneMat,
+            shirtMats[(seed + 3) % shirtMats.length],
+            pantsMat,
+            'NONE',
+            seed + 3,
+            pedMaterials
+          );
+          jayRig.mesh.position.set(jayX, 0, jayZ);
+          marketGroup.add(jayRig.mesh);
+          peds.push({
+            ...jayRig,
+            role: 'JAYWALKER',
+            baseX: jayX,
+            currentX: jayX,
+            baseZ: jayZ,
+            walkRangeZ: 0,
+            speed: 2.1,
+            phase: slot * 1.3 + (side > 0 ? 2.1 : 0),
+            reactedThisPass: false,
+          });
+        } else if (slot % 3 === 0) {
+          const lastmaRig = this.buildPedestrian3D(
+            skinToneMat,
+            sharedLastmaShirt,
+            darkTrimMat,
+            'LASTMA_BERET',
+            seed,
+            pedMaterials
+          );
+          const lx = side * 0.36;
+          lastmaRig.mesh.position.set(lx, 0, 2.2);
+          marketGroup.add(lastmaRig.mesh);
+          peds.push({
+            ...lastmaRig,
+            role: 'LASTMA',
+            baseX: lx,
+            currentX: lx,
+            baseZ: 2.2,
+            walkRangeZ: 0,
+            speed: 1.8,
+            phase: slot,
+            reactedThisPass: false,
+          });
+        } else {
+          const wbRig = this.buildPedestrian3D(
+            skinToneMat,
+            shirtMats[(seed + 5) % shirtMats.length],
+            pantsMat,
+            'WHEELBARROW',
+            seed,
+            pedMaterials
+          );
+          const wx = side * 1.45;
+          wbRig.mesh.position.set(wx, 0, 0);
+          marketGroup.add(wbRig.mesh);
+          peds.push({
+            ...wbRig,
+            role: 'WHEELBARROW',
+            baseX: wx,
+            currentX: wx,
+            baseZ: 0,
+            walkRangeZ: 2.9,
+            speed: 1.5,
+            phase: slot * 1.1,
+            reactedThisPass: false,
+          });
+        }
+
+        this.scene.add(root);
+        this.roadsideBlocks.push({
+          slotIndex: slot,
+          side,
+          root,
+          buildingGroup,
+          marketGroup,
+          poleTipWorld: new THREE.Vector3(),
+          bulbMat,
+          lastWrapZ: 0,
+          canopies,
+          palmFronds,
+          smokePuffs,
+          pedestrians: peds,
+        });
+      }
+    }
+
+    // 5. Flock of Soaring Lagos Birds Overhead in the Sunset Sky
+    const birdMat = new THREE.MeshBasicMaterial({
+      color: '#18131E',
+      side: THREE.DoubleSide,
+    });
+    const wingGeo = new THREE.PlaneGeometry(0.42, 0.16);
+    for (let b = 0; b < 12; b++) {
+      const birdGrp = new THREE.Group();
+      const lPivot = new THREE.Group();
+      const rPivot = new THREE.Group();
+      const lWing = new THREE.Mesh(wingGeo, birdMat);
+      lWing.position.x = -0.21;
+      lPivot.add(lWing);
+      const rWing = new THREE.Mesh(wingGeo, birdMat);
+      rWing.position.x = 0.21;
+      rPivot.add(rWing);
+      birdGrp.add(lPivot, rPivot);
+
+      const bx = (b % 2 === 0 ? -1 : 1) * (4 + (b * 3.7) % 22);
+      const by = 11.5 + (b % 5) * 2.1;
+      const bz = -15 - b * 8.5;
+      birdGrp.position.set(bx, by, bz);
+      this.scene.add(birdGrp);
+      this.skyBirds.push({
+        group: birdGrp,
+        leftWing: lPivot,
+        rightWing: rPivot,
+        baseX: bx,
+        baseY: by,
+        speedZ: 6.5 + (b % 4) * 1.8,
+        swayPhase: b * 1.35,
+      });
+    }
+
+    // Continuous Glitch-Free Overhead NEPA Power Lines (80 segments * 8 vertices = 640)
+    const maxWireVertices = 640;
+    const wirePositions = new Float32Array(maxWireVertices * 3);
+    this.nepaWiresGeo = new THREE.BufferGeometry();
+    this.nepaWiresGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(wirePositions, 3)
+    );
+    const wireMat = new THREE.LineBasicMaterial({
+      color: '#111116',
+      transparent: true,
+      opacity: 0.85,
+    });
+    this.nepaWiresLines = new THREE.LineSegments(this.nepaWiresGeo, wireMat);
+    this.nepaWiresLines.frustumCulled = false;
+    this.scene.add(this.nepaWiresLines);
+
+    // Stage 2 Lagoon Causeway Support Piers
     const pierGeo = new THREE.BoxGeometry(0.95, 4.5, 1.15);
     const pierMat = new THREE.MeshStandardMaterial({ color: '#272533', roughness: 0.9 });
     for (let i = 0; i < 14; i++) {
@@ -2059,6 +3094,113 @@ export class AgberoRenderer3D {
       this.scene.add(pier);
       this.bridgePiers.push(pier);
     }
+  }
+
+  private buildPedestrian3D(
+    skinMat: THREE.Material,
+    shirtMat: THREE.Material,
+    pantsMat: THREE.Material,
+    propType: 'NONE' | 'HEAD_TRAY' | 'LASTMA_BERET' | 'WHEELBARROW',
+    seed: number,
+    shared: {
+      trayMats: THREE.Material[];
+      goodsMat: THREE.Material;
+      beretMat: THREE.Material;
+      barrowMat: THREE.Material;
+      sackMat: THREE.Material;
+    }
+  ): {
+    mesh: THREE.Group;
+    leftLeg: THREE.Object3D;
+    rightLeg: THREE.Object3D;
+    leftArm: THREE.Object3D;
+    rightArm: THREE.Object3D;
+  } {
+    const g = new THREE.Group();
+
+    const leftLeg = new THREE.Group();
+    leftLeg.position.set(-0.09, 0.72, 0);
+    const lLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.72, 0.16), pantsMat);
+    lLegMesh.position.y = -0.36;
+    leftLeg.add(lLegMesh);
+
+    const rightLeg = new THREE.Group();
+    rightLeg.position.set(0.09, 0.72, 0);
+    const rLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.72, 0.16), pantsMat);
+    rLegMesh.position.y = -0.36;
+    rightLeg.add(rLegMesh);
+    g.add(leftLeg, rightLeg);
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.56, 0.22), shirtMat);
+    torso.position.y = 1.0;
+    g.add(torso);
+
+    const leftArm = new THREE.Group();
+    leftArm.position.set(-0.23, 1.24, 0);
+    const lArmMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.52, 0.12), skinMat);
+    lArmMesh.position.y = -0.24;
+    leftArm.add(lArmMesh);
+
+    const rightArm = new THREE.Group();
+    rightArm.position.set(0.23, 1.24, 0);
+    const rArmMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.52, 0.12), skinMat);
+    rArmMesh.position.y = -0.24;
+    rightArm.add(rArmMesh);
+    g.add(leftArm, rightArm);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 7, 7), skinMat);
+    head.position.y = 1.44;
+    g.add(head);
+
+    if (propType === 'HEAD_TRAY') {
+      const tray = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.38, 0.28, 0.15, 8),
+        shared.trayMats[seed % 2]
+      );
+      tray.position.y = 1.67;
+      g.add(tray);
+
+      const goods = new THREE.Mesh(
+        new THREE.BoxGeometry(0.38, 0.14, 0.36),
+        shared.goodsMat
+      );
+      goods.position.y = 1.78;
+      g.add(goods);
+    } else if (propType === 'LASTMA_BERET') {
+      const beret = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16, 0.15, 0.08, 8),
+        shared.beretMat
+      );
+      beret.position.set(0.02, 1.56, 0);
+      beret.rotation.z = -0.18;
+      g.add(beret);
+    } else if (propType === 'WHEELBARROW') {
+      const barrow = new THREE.Group();
+      barrow.position.set(0, 0, 0.68);
+      const bin = new THREE.Mesh(
+        new THREE.BoxGeometry(0.62, 0.34, 0.78),
+        shared.barrowMat
+      );
+      bin.position.y = 0.52;
+      barrow.add(bin);
+
+      const sack = new THREE.Mesh(
+        new THREE.BoxGeometry(0.5, 0.28, 0.56),
+        shared.sackMat
+      );
+      sack.position.y = 0.78;
+      barrow.add(sack);
+
+      const bWheel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.18, 0.08, 8).rotateZ(Math.PI / 2),
+        pantsMat
+      );
+      bWheel.position.set(0, 0.18, 0.36);
+      barrow.add(bWheel);
+      g.add(barrow);
+    }
+
+    return { mesh: g, leftLeg, rightLeg, leftArm, rightArm };
   }
 
   private build3DRainSystem(): THREE.LineSegments {
@@ -2285,45 +3427,6 @@ export class AgberoRenderer3D {
     return tex;
   }
 
-  private createHazardRumbleTexture(): THREE.CanvasTexture {
-    const canvas = document.createElement('canvas');
-    canvas.width = 64;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#FFCC00';
-    ctx.fillRect(0, 0, 64, 128);
-    ctx.fillStyle = '#111015';
-    ctx.fillRect(0, 128, 64, 128);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.repeat.set(1, 22);
-    return tex;
-  }
-
-  private createProceduralConcreteTexture(): THREE.CanvasTexture {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 128;
-    const ctx = canvas.getContext('2d')!;
-    const g = ctx.createLinearGradient(0, 0, 0, 128);
-    g.addColorStop(0, '#9E99AD');
-    g.addColorStop(0.65, '#6D687D');
-    g.addColorStop(1, '#3B3846');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 256, 128);
-    // Tire scuff streak along bottom
-    ctx.fillStyle = 'rgba(15,14,20,0.45)';
-    ctx.fillRect(0, 96, 256, 18);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.repeat.set(18, 1);
-    return tex;
-  }
-
   private createProceduralDanfoSideTexture(): THREE.CanvasTexture {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
@@ -2517,15 +3620,181 @@ export class AgberoRenderer3D {
     return tex;
   }
 
-  private updateBarrierMaterialTexture(tex: THREE.Texture) {
+  private refreshFacadeTextures() {
     this.scene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
-        if (obj.material.name === 'jerseyBarrierMat') {
-          obj.material.map = tex;
-          obj.material.needsUpdate = true;
+      if (obj instanceof THREE.Mesh) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            if (m.name === 'lagosApartmentMat') {
+              m.map = this.apartmentTex;
+              m.needsUpdate = true;
+            } else if (m.name === 'lagosShopfrontMat') {
+              m.map = this.shopfrontTex;
+              m.needsUpdate = true;
+            }
+          }
         }
       }
     });
+  }
+
+  private createBlackWhiteKerbTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(0, 0, 128, 64);
+    ctx.fillStyle = '#111116';
+    ctx.fillRect(128, 0, 128, 64);
+    // Subtle road dust grime along bottom edge
+    ctx.fillStyle = 'rgba(120, 82, 55, 0.28)';
+    ctx.fillRect(0, 46, 256, 18);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.repeat.set(22, 1);
+    return tex;
+  }
+
+  private createSidewalkGroundTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
+
+    // Warm dusty terracotta/laterite outer Lagos earth + concrete pedestrian walkway slabs near road
+    const g = ctx.createLinearGradient(0, 0, 512, 0);
+    g.addColorStop(0, '#8A4F38');
+    g.addColorStop(0.55, '#9E6248');
+    g.addColorStop(0.78, '#8C857B');
+    g.addColorStop(1, '#9E978E');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Paving slab joints along inner sidewalk strip
+    ctx.strokeStyle = 'rgba(25, 22, 20, 0.28)';
+    ctx.lineWidth = 3;
+    for (let y = 0; y < 512; y += 64) {
+      ctx.beginPath();
+      ctx.moveTo(350, y);
+      ctx.lineTo(512, y);
+      ctx.stroke();
+    }
+
+    // Natural tropical dust & pebble grain
+    for (let i = 0; i < 5000; i++) {
+      ctx.fillStyle =
+        Math.random() > 0.5 ? 'rgba(255,235,210,0.06)' : 'rgba(20,14,10,0.12)';
+      ctx.fillRect(Math.random() * 512, Math.random() * 512, 3, 3);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.repeat.set(1, 16);
+    return tex;
+  }
+
+  private createGhanaMustGoTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.82)';
+    for (let x = 0; x < 128; x += 32) {
+      ctx.fillRect(x, 0, 14, 128);
+    }
+    ctx.fillStyle = 'rgba(29, 78, 216, 0.78)';
+    for (let y = 0; y < 128; y += 32) {
+      ctx.fillRect(0, y, 128, 14);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createUmbrellaCanopyTexture(c1: string, c2: string): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d')!;
+    const stripes = 8;
+    const sw = 256 / stripes;
+    for (let i = 0; i < stripes; i++) {
+      ctx.fillStyle = i % 2 === 0 ? c1 : c2;
+      ctx.fillRect(i * sw, 0, sw + 1, 64);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createShopSignTexture(
+    title: string,
+    subtitle: string,
+    bg: string,
+    fg: string
+  ): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 160;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.strokeStyle = fg;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 496, 144);
+    ctx.fillStyle = fg;
+    ctx.font = '900 44px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(title, 256, 76);
+    ctx.font = '700 24px sans-serif';
+    ctx.fillText(subtitle, 256, 122);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createProceduralShopfrontFallback(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#C89D7C';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(24, 90, 92, 166);
+    ctx.fillStyle = '#78350F';
+    ctx.fillRect(140, 90, 92, 166);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createProceduralApartmentFallback(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#D6B588';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#1E293B';
+    for (let y = 24; y < 220; y += 76) {
+      for (let x = 24; x < 220; x += 76) {
+        ctx.fillRect(x, y, 48, 42);
+      }
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
   }
 
   /**
