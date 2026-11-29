@@ -1,129 +1,219 @@
 import React, { useState, useCallback } from 'react';
-import { AppPhase, PlayerSaveData } from './types';
+import { AppPhase, BikeSkinId, PlayerSaveData } from './types';
 import { VideoPlayer } from './components/VideoPlayer';
 import { GameCanvas } from './components/GameCanvas';
-import { GarageModal } from './components/GarageModal';
-import { loadPlayerSave } from './storage';
+import { LoadoutPanel } from './components/GarageModal';
+import { BIKE_SKINS, loadPlayerSave } from './storage';
 import { soundFX } from './gameEngine';
-import { Play, Wrench, Trophy } from 'lucide-react';
+import { Play, Trophy, SlidersHorizontal } from '@phosphor-icons/react';
+
+type LobbyTab = 'PLAY' | 'BIKES' | 'UPGRADES';
 
 export const App: React.FC = () => {
   const [phase, setPhase] = useState<AppPhase>('START');
-  const [isPrewarmed, setIsPrewarmed] = useState(false);
-  const [isGarageOpen, setIsGarageOpen] = useState(false);
+  const [lobbyTab, setLobbyTab] = useState<LobbyTab>('PLAY');
   const [saveData, setSaveData] = useState<PlayerSaveData>(() => loadPlayerSave());
+  const [saveVersion, setSaveVersion] = useState(0);
+  const [previewSkinId, setPreviewSkinId] = useState<BikeSkinId>(
+    () => loadPlayerSave().selectedSkin
+  );
 
   const handleStartDelivery = useCallback(() => {
-    soundFX.playSwerve(); // Unlocks Web Audio API context on user gesture
-    setIsPrewarmed(true); // Mount and pre-render the 3D highway canvas immediately behind the intro video
+    soundFX.playSwerve();
+    setPreviewSkinId(loadPlayerSave().selectedSkin);
     setPhase('VIDEO');
   }, []);
 
-  const handlePrewarm = useCallback(() => {
-    setIsPrewarmed(true);
-  }, []);
-
-  const handleVideoEnd = useCallback(() => {
-    setIsPrewarmed(true);
+  const handleQuickDeploy = useCallback(() => {
+    soundFX.playSwerve();
+    setPreviewSkinId(loadPlayerSave().selectedSkin);
     setPhase('PLAYING');
   }, []);
 
-  const shouldMountCanvas = isPrewarmed || phase === 'PLAYING';
+  const handleVideoEnd = useCallback(() => {
+    setPhase('PLAYING');
+  }, []);
+
+  const handleReturnToLobby = useCallback(() => {
+    const fresh = loadPlayerSave();
+    setSaveData(fresh);
+    setPreviewSkinId(fresh.selectedSkin);
+    setSaveVersion((v) => v + 1);
+    setPhase('START');
+  }, []);
+
+  const handleSaveUpdated = useCallback((nextSave: PlayerSaveData) => {
+    setSaveData(nextSave);
+    setSaveVersion((v) => v + 1);
+  }, []);
+
+  const handleTabSwitch = (nextTab: LobbyTab) => {
+    soundFX.playSwerve();
+    setLobbyTab(nextTab);
+    if (nextTab === 'PLAY') {
+      setPreviewSkinId(saveData.selectedSkin);
+    }
+  };
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-black select-none">
-      {/* Pre-Warmed / Active 3-Lane Runner GameCanvas sharing the exact same viewport dimensions */}
-      {shouldMountCanvas && (
-        <GameCanvas
-          isPrewarmed={isPrewarmed}
-          isActive={phase === 'PLAYING'}
-          initialGracePeriodMs={1500}
-          onRewatchIntro={handleStartDelivery}
-        />
-      )}
+      {/* Always-Mounted 60fps Three.js 3D Highway & Live 3D Showcase */}
+      <GameCanvas
+        isPrewarmed={true}
+        isActive={phase === 'PLAYING'}
+        isLobby={phase === 'START'}
+        previewSkinId={phase === 'START' ? previewSkinId : null}
+        saveVersion={saveVersion}
+        initialGracePeriodMs={1500}
+        onRewatchIntro={handleStartDelivery}
+        onReturnToLobby={handleReturnToLobby}
+      />
 
       {/* Fullscreen Intro Video Player */}
       <VideoPlayer
         isPlaying={phase === 'VIDEO'}
         isFadingOut={phase === 'PLAYING'}
-        onPrewarm={handlePrewarm}
+        onPrewarm={() => {}}
         onVideoEnd={handleVideoEnd}
       />
 
-      {/* Phase 1: Clean, Uncluttered Start Screen */}
+      {/* Minimalist, Modern 3D Lobby */}
       {phase === 'START' && (
-        <div className="absolute inset-0 z-40 bg-[#0D0C10]/90 backdrop-blur-sm flex flex-col items-center justify-between p-5 sm:p-8 text-center">
-          {/* Top Minimalist Bar: Wallet & Best Run */}
-          <div className="w-full max-w-2xl flex items-center justify-between">
-            <span className="text-xs font-mono font-bold tracking-widest uppercase text-white/60">
-              AGBERO EXPRESS
-            </span>
+        <div className="absolute inset-0 z-40 pointer-events-none flex flex-col justify-between">
+          {/* Subtle Top & Bottom Gradient Vignettes */}
+          <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-neutral-950/80 to-transparent" />
+          <div className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-neutral-950/85 to-transparent" />
 
-            <div className="flex items-center gap-2">
+          {/* 1. CLEAN TOP NAVIGATION BAR */}
+          <header className="relative z-10 pointer-events-auto w-full px-5 sm:px-8 pt-4 sm:pt-6 flex flex-wrap items-center justify-between gap-3">
+            {/* Simple Wordmark */}
+            <div>
+              <h1
+                className="text-lg sm:text-xl font-black uppercase tracking-wider text-white leading-none"
+                style={{ fontFamily: '"Black Ops One", "Impact", sans-serif' }}
+              >
+                AGBERO EXPRESS
+              </h1>
+              <span className="text-[11px] text-white/50 block mt-0.5">
+                Lagos Rush Hour
+              </span>
+            </div>
+
+            {/* Minimal 3-Tab Switcher */}
+            <nav className="order-3 sm:order-2 w-full sm:w-auto flex items-center gap-1 bg-[#111114]/80 backdrop-blur-md p-1 rounded-xl border border-white/10">
+              {(['PLAY', 'BIKES', 'UPGRADES'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => handleTabSwitch(t)}
+                  className={`flex-1 sm:flex-initial px-4 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-colors cursor-pointer ${
+                    lobbyTab === t
+                      ? 'bg-white text-neutral-950'
+                      : 'text-white/60 hover:text-white'
+                  }`}
+                >
+                  {t === 'PLAY' ? 'Lobby' : t === 'BIKES' ? 'Bikes' : 'Upgrades'}
+                </button>
+              ))}
+            </nav>
+
+            {/* Clean Stats & Wallet */}
+            <div className="order-2 sm:order-3 flex items-center gap-2">
               {saveData.bestDistanceMeters > 0 && (
-                <div className="flex items-center gap-1 bg-white/5 text-white/80 px-3 py-1 rounded-full font-mono text-xs border border-white/10">
-                  <Trophy className="w-3.5 h-3.5 text-[#FFCC00]" />
+                <div className="flex items-center gap-1.5 bg-[#111114]/80 backdrop-blur-md text-white/80 px-3 py-1.5 rounded-lg font-mono text-xs border border-white/10">
+                  <Trophy weight="duotone" className="w-4 h-4 text-white/65" />
                   <span>{saveData.bestDistanceMeters.toLocaleString()}m</span>
                 </div>
               )}
-              <div className="bg-[#FFCC00]/15 text-[#FFCC00] border border-[#FFCC00]/30 px-3 py-1 rounded-full font-mono font-bold text-xs">
+              <div className="bg-[#111114]/80 backdrop-blur-md text-[#F5C400] border border-white/10 px-3.5 py-1.5 rounded-lg font-mono font-bold text-xs">
                 ₦{saveData.walletNaira.toLocaleString()}
               </div>
             </div>
+          </header>
+
+          {/* 2. LEFT DOCK (Leaves Center & Right 3D Bike Completely Unobstructed) */}
+          <div className="relative z-10 flex-1 flex items-end sm:items-center px-5 sm:px-8 py-3 overflow-hidden">
+            {lobbyTab === 'PLAY' ? (
+              <div className="pointer-events-auto hidden sm:flex flex-col gap-3 w-[280px] bg-[#111114]/75 backdrop-blur-md border border-white/10 rounded-2xl p-4">
+                <div>
+                  <span className="text-[11px] text-white/45 block">Active Bike</span>
+                  <span className="text-sm font-semibold text-white">
+                    {BIKE_SKINS[saveData.selectedSkin].name}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/10 text-center">
+                  <div className="bg-white/[0.04] rounded-lg py-2">
+                    <span className="block text-[10px] text-white/45">Nitro</span>
+                    <span className="font-mono text-xs font-semibold text-white">
+                      Lv.{saveData.nitroLevel}
+                    </span>
+                  </div>
+                  <div className="bg-white/[0.04] rounded-lg py-2">
+                    <span className="block text-[10px] text-white/45">Shield</span>
+                    <span className="font-mono text-xs font-semibold text-white">
+                      Lv.{saveData.shieldLevel}
+                    </span>
+                  </div>
+                  <div className="bg-white/[0.04] rounded-lg py-2">
+                    <span className="block text-[10px] text-white/45">Magnet</span>
+                    <span className="font-mono text-xs font-semibold text-white">
+                      Lv.{saveData.magnetLevel}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleTabSwitch('BIKES')}
+                  className="w-full py-2 px-3 bg-white/10 hover:bg-white/15 rounded-lg text-xs font-semibold text-white flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <SlidersHorizontal weight="bold" className="w-4 h-4 text-white/75" />
+                  <span>Customize</span>
+                </button>
+              </div>
+            ) : (
+              <div className="pointer-events-auto w-full sm:w-[350px] max-h-[52vh] sm:max-h-[68vh] overflow-y-auto bg-[#111114]/82 backdrop-blur-xl border border-white/10 rounded-2xl p-4">
+                <LoadoutPanel
+                  activeTab={lobbyTab === 'UPGRADES' ? 'UPGRADES' : 'BIKES'}
+                  onTabChange={(t) => setLobbyTab(t)}
+                  save={saveData}
+                  previewSkinId={previewSkinId}
+                  onPreviewSkin={setPreviewSkinId}
+                  onSaveUpdated={handleSaveUpdated}
+                  showTabs={false}
+                />
+              </div>
+            )}
           </div>
 
-          {/* Center Title & Clean Action Buttons */}
-          <div className="my-auto flex flex-col items-center max-w-lg px-2">
-            <h1
-              className="text-4xl sm:text-6xl font-black uppercase tracking-tight text-white leading-none"
-              style={{ fontFamily: '"Black Ops One", "Impact", sans-serif' }}
-            >
-              AGBERO{' '}
-              <span className="text-[#FFCC00]">EXPRESS</span>
-            </h1>
-            <span className="mt-1.5 text-xs sm:text-sm font-mono uppercase tracking-[0.25em] text-[#FF2E2E] font-bold">
-              LAGOS RUSH HOUR
+          {/* 3. CLEAN BOTTOM ACTION BAR */}
+          <footer className="relative z-10 pointer-events-auto w-full px-5 sm:px-8 pb-5 sm:pb-7 flex items-center justify-between gap-3">
+            <span className="hidden sm:block text-xs text-white/45">
+              A/D or Arrows to Steer • Hold S for Wheelie • Space for Horn
             </span>
 
-            <p className="mt-4 text-xs sm:text-sm text-white/70 max-w-sm leading-relaxed">
-              Weave through Lagos traffic, dodge Danfo buses, and deliver on time across 3rd Mainland Bridge.
-            </p>
+            <div className="w-full sm:w-auto flex items-center gap-2.5 ml-auto">
+              <button
+                type="button"
+                onClick={handleQuickDeploy}
+                className="py-3.5 px-4 bg-[#111114]/80 hover:bg-white/15 backdrop-blur-md text-white/80 hover:text-white text-xs font-semibold uppercase tracking-wider rounded-xl border border-white/15 transition-colors cursor-pointer shrink-0"
+              >
+                Skip Intro
+              </button>
 
-            {/* Primary & Secondary CTAs */}
-            <div className="mt-7 w-full max-w-xs flex flex-col gap-3">
               <button
                 type="button"
                 onClick={handleStartDelivery}
-                className="w-full py-4 px-8 bg-[#FFCC00] hover:bg-[#FFD633] active:scale-[0.99] text-[#0D0C10] font-black text-base sm:text-lg uppercase tracking-wider rounded-xl shadow-lg flex items-center justify-center gap-2.5 transition-all cursor-pointer"
+                className="flex-1 sm:flex-initial py-3.5 px-9 bg-[#F5C400] hover:bg-[#FFD01A] active:scale-[0.99] text-neutral-950 font-bold text-sm uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer"
               >
-                <Play className="w-5 h-5 fill-current" />
-                <span>START DELIVERY</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsGarageOpen(true)}
-                className="w-full py-3 px-6 bg-white/10 hover:bg-white/15 active:scale-[0.99] text-white font-mono font-bold text-xs sm:text-sm uppercase tracking-wider rounded-xl border border-white/10 flex items-center justify-center gap-2 transition-all cursor-pointer"
-              >
-                <Wrench className="w-4 h-4 text-[#00F5D4]" />
-                <span>GARAGE & UPGRADES</span>
+                <Play weight="fill" className="w-4 h-4" />
+                <span>Play</span>
               </button>
             </div>
-          </div>
-
-          {/* Simple 1-Line Controls Footer */}
-          <div className="text-[11px] font-mono text-white/50">
-            Tap or Swipe Left / Right to Steer • Space or Swipe Up for Horn
-          </div>
+          </footer>
         </div>
       )}
-
-      {/* Okada Garage & Upgrades Modal */}
-      <GarageModal
-        isOpen={isGarageOpen}
-        onClose={() => setIsGarageOpen(false)}
-        onSaveUpdated={(nextSave) => setSaveData(nextSave)}
-      />
     </main>
   );
 };

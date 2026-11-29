@@ -1768,9 +1768,9 @@ export class AgberoGameEngine {
       lane: 1,
       targetLane: 1,
       x: LANE_CENTERS[1],
-      y: -220,
+      y: -1450,
       timeRemaining: 14.0,
-      throwTimer: 1.6,
+      throwTimer: 2.2,
       moveTimer: 2.0,
       tauntText: BOSS_TAUNTS[0],
     };
@@ -1885,12 +1885,12 @@ export class AgberoGameEngine {
     this.nextStageMilestone += this.stageDistanceLeg;
     soundFX.playCheckpointFanfare();
 
-    // Spawn physical Overhead Landmark Toll Gate banner scrolling down the highway
+    // Spawn physical Overhead Landmark Toll Gate banner far out on the horizon so it approaches smoothly
     this.landmarks.push({
       id: Date.now(),
       title: currentStageDef.checkpointTitle,
       subtitle: currentStageDef.checkpointSub,
-      y: -250,
+      y: -1420,
     });
 
     this.callouts.push({
@@ -1923,10 +1923,10 @@ export class AgberoGameEngine {
     }
 
     // Escape-Path Guarantee Solver ("Always a Way Out"):
-    // If differential speeds ever cause all 3 lanes to become occupied within a 340px vertical corridor
-    // ahead of the player, automatically hold back the highest-up vehicle to carve a wide 360px slalom gap!
+    // Smoothly slows down the furthest-back vehicle in any impending 3-lane cluster far ahead (-1500..player.y)
+    // so vehicles never teleport or snap vertically in 3D!
     for (const anchor of this.obstacles) {
-      if (anchor.y > this.player.y + 80 || anchor.y < -450) continue;
+      if (anchor.y > this.player.y + 80 || anchor.y < -1500) continue;
 
       const laneBlockers: Array<Obstacle | null> = [null, null, null];
       for (const other of this.obstacles) {
@@ -1946,7 +1946,7 @@ export class AgberoGameEngine {
         (laneBlockers[2] || vipBlockedLane === 2 ? 1 : 0);
 
       if (blockedLaneCount >= 3) {
-        // Choose the obstacle furthest up the road (smallest y) that isn't in the VIP lane and push it back
+        // Choose the obstacle furthest up the road (smallest y) that isn't in the VIP lane and smoothly ease it back
         const candidates = laneBlockers.filter(
           (o): o is Obstacle => o !== null && o.lane !== vipBlockedLane
         );
@@ -1959,8 +1959,11 @@ export class AgberoGameEngine {
               ? Math.min(...remaining.map((o) => o.y))
               : anchor.y;
 
-          toPushBack.y = Math.min(toPushBack.y, minRemainingY - 365);
-          toPushBack.speedMultiplier = Math.min(toPushBack.speedMultiplier, 0.56);
+          const targetSafeY = minRemainingY - 365;
+          if (toPushBack.y > targetSafeY) {
+            toPushBack.y += (targetSafeY - toPushBack.y) * Math.min(1, 5.5 * _dt);
+          }
+          toPushBack.speedMultiplier = Math.min(toPushBack.speedMultiplier, 0.52);
           toPushBack.isSwitchingLane = false;
           toPushBack.laneSwitchDirection = 0;
         }
@@ -2087,15 +2090,16 @@ export class AgberoGameEngine {
     for (let i = 0; i < desiredCount; i++) {
       const lane = candidateObstacleLanes[i];
       const sameLaneBlocked = this.obstacles.some(
-        (existing) => existing.lane === lane && existing.y < 230
+        (existing) => existing.lane === lane && existing.y < -950
       );
       if (sameLaneBlocked) continue;
 
       const type = this.pickObstacleType(difficulty, i);
       const spec = this.getObstacleSpec(type, difficulty);
+      // Spawn far out on the 3D bridge horizon (-1480px => ~88m ahead) so buses never pop in abruptly!
       // Stagger 2-vehicle waves vertically by 260-340px so the player can easily weave diagonally between them!
       const staggerOffset = i === 1 ? -(260 + Math.random() * 80) : 0;
-      const spawnY = -spec.height / 2 - 60 + staggerOffset;
+      const spawnY = -1460 - spec.height / 2 + staggerOffset;
 
       // Ensure spawning this vehicle does not create a 3-lane blockade with any existing vehicles near spawnY
       const occupiedLanesNearSpawn = new Set<number>([lane]);
@@ -2160,9 +2164,9 @@ export class AgberoGameEngine {
   }
 
   private spawnCollectibleTrail() {
-    // Spawn a line of 3-4 Naira notes (or a high-value VIP Parcel) in the current open slalom lane
+    // Spawn a line of 3-4 Naira notes (or a high-value VIP Parcel) far out on the horizon in the open slalom lane
     const lane = this.lastOpenLane;
-    const blocked = this.obstacles.some((o) => o.lane === lane && o.y < 180);
+    const blocked = this.obstacles.some((o) => o.lane === lane && o.y < -1050);
     if (blocked) return;
 
     const isParcel = Math.random() < 0.22;
@@ -2172,7 +2176,7 @@ export class AgberoGameEngine {
         type: 'PARCEL',
         lane,
         x: LANE_CENTERS[lane],
-        y: -120,
+        y: -1380,
         value: 80,
         spinPhase: 0,
         magnetized: false,
@@ -2185,7 +2189,7 @@ export class AgberoGameEngine {
           type: 'NAIRA',
           lane,
           x: LANE_CENTERS[lane],
-          y: -100 - i * 68,
+          y: -1350 - i * 74,
           value: 20,
           spinPhase: i * 0.6,
           magnetized: false,
@@ -2197,7 +2201,7 @@ export class AgberoGameEngine {
   private spawnRoadHazard() {
     const candidateLanes: LaneIndex[] = [0, 1, 2];
     const clearLanes = candidateLanes.filter(
-      (lane) => !this.obstacles.some((o) => o.lane === lane && o.y < 160)
+      (lane) => !this.obstacles.some((o) => o.lane === lane && o.y < -1050)
     );
     if (clearLanes.length === 0) return;
 
@@ -2208,7 +2212,7 @@ export class AgberoGameEngine {
       id: this.nextHazardId++,
       type,
       lane,
-      y: -100,
+      y: -1360,
       width: 68,
       height: 46,
       triggered: false,
@@ -2220,7 +2224,7 @@ export class AgberoGameEngine {
 
     const candidateLanes: LaneIndex[] = [0, 1, 2];
     const clearLanes = candidateLanes.filter(
-      (lane) => !this.obstacles.some((o) => o.lane === lane && o.y < 180)
+      (lane) => !this.obstacles.some((o) => o.lane === lane && o.y < -1050)
     );
     if (clearLanes.length === 0) return;
 
@@ -2237,7 +2241,7 @@ export class AgberoGameEngine {
       id: this.nextPowerUpId++,
       type,
       lane,
-      y: -90,
+      y: -1360,
       radius: 28,
       pulsePhase: 0,
     });
@@ -2446,10 +2450,10 @@ export class AgberoGameEngine {
     const visibleW = canvasW / scale + 240;
     const visibleH = canvasH / scale + 240;
 
-    // 1. 3D Horizon Skybox, Sunset/Moon, Lagos Island Skyscraper Skyline & Lagoon Water
+    // 1. 3D Horizon Skybox, Volumetric Clouds, Detailed Lagos Island Skyscrapers & Lagoon Water
     this.draw3DSkyAndHorizon(ctx, visibleLeft, visibleTop, visibleW);
 
-    // 2. 3D Perspective Trapezoid Expressway, Concrete Barriers, Rumble Strips, Lane Dashes & Streetlight Poles
+    // 2. 3D Perspective Segmented Expressway, Realistic Asphalt Material, Concrete Barriers & Streetlights
     this.draw3DExpressway(ctx);
 
     // 3. 3D Projected Skid Marks, Specular Headlight/Tail-Light Road Reflections & Road Hazards
@@ -2512,8 +2516,85 @@ export class AgberoGameEngine {
   }
 
   /**
-   * 1. Renders the 3D Horizon Skybox, Volumetric Sun/Neon Moon, Victoria Island Skyscraper Skyline,
-   * Lekki-Ikoyi Cable-Stay Bridge Pylons, and 3rd Mainland Lagoon Water below the horizon.
+   * Transparent 2D Comic/HUD Overlay rendered on top of the Three.js WebGL 3D Canvas:
+   * Draws Pidgin speech bubbles, floating "+₦" swerve callouts, slipstream draft meter,
+   * VIP Convoy countdown banner, Nitro speed border, and "GBOSA!" crash starburst!
+   */
+  public renderOverlay2D(ctx: CanvasRenderingContext2D) {
+    const canvasW = ctx.canvas.width || LOGICAL_WIDTH;
+    const canvasH = ctx.canvas.height || LOGICAL_HEIGHT;
+    ctx.clearRect(0, 0, canvasW, canvasH);
+
+    const MIN_VISIBLE_ROAD_CORRIDOR = ROAD_WIDTH + 150;
+    const coverScale = Math.max(canvasW / LOGICAL_WIDTH, canvasH / LOGICAL_HEIGHT);
+    const maxSafeHorizontalScale = canvasW / MIN_VISIBLE_ROAD_CORRIDOR;
+    const baseScale = Math.min(coverScale, maxSafeHorizontalScale);
+    const scale = baseScale * this.cameraZoom;
+
+    ctx.save();
+    const offsetX = Math.round(
+      (canvasW - LOGICAL_WIDTH * scale) / 2 + this.cameraParallaxX * scale
+    );
+    const offsetY = Math.round((canvasH - LOGICAL_HEIGHT * scale) / 2);
+    ctx.translate(offsetX, offsetY);
+    ctx.scale(scale, scale);
+
+    // VIP Convoy Rear Warning Countdown Pill
+    if (this.vipConvoy.active && this.vipConvoy.warningTimer > 0) {
+      const cx = LANE_CENTERS[this.vipConvoy.lane];
+      const pWarn = this.project3D(cx, 635);
+      const isRedFlash = Math.floor(this.vipConvoy.sirenPhase) % 2 === 0;
+      ctx.fillStyle = isRedFlash ? '#FF2E2E' : '#2563EB';
+      ctx.strokeStyle = '#0D0C10';
+      ctx.lineWidth = 4;
+      this.fillRoundedRect(ctx, pWarn.x - 72, pWarn.y - 24, 144, 44, 8);
+      this.strokeRoundedRect(ctx, pWarn.x - 72, pWarn.y - 24, 144, 44, 8);
+
+      ctx.fillStyle = '#FFFDF7';
+      ctx.font = '900 12px "Black Ops One", "Impact", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('▲ OGA SIREN ▲', pWarn.x, pWarn.y - 7);
+      ctx.font = '900 10px "JetBrains Mono", monospace';
+      ctx.fillText(
+        `CLEAR LANE ${this.vipConvoy.warningTimer.toFixed(1)}s`,
+        pWarn.x,
+        pWarn.y + 9
+      );
+    }
+
+    this.drawSlipstreamDraftMeter(ctx);
+    this.drawSpeechBubbles(ctx);
+    this.drawFloatingCallouts(ctx);
+
+    if (this.boosterTimeRemaining > 0) {
+      ctx.strokeStyle = 'rgba(0, 245, 212, 0.45)';
+      ctx.lineWidth = 14;
+      ctx.strokeRect(-offsetX / scale, -offsetY / scale, canvasW / scale, canvasH / scale);
+    }
+
+    if (this.isGameOver) {
+      const pCrash = this.project3D(this.impactX, this.impactY);
+      this.drawCrashImpactGraphic(ctx, pCrash.x, pCrash.y);
+    }
+
+    if (this.crashFlashAlpha > 0) {
+      ctx.fillStyle = `rgba(255, 204, 0, ${this.crashFlashAlpha * 0.42})`;
+      ctx.fillRect(
+        -offsetX / scale - 80,
+        -offsetY / scale - 80,
+        canvasW / scale + 160,
+        canvasH / scale + 160
+      );
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * 1. Renders the 3D Horizon Skybox, Layered Dusk Clouds, Volumetric Sun/Neon Moon,
+   * Photorealistic Victoria Island Skyscraper Skyline, Lekki-Ikoyi Cable-Stay Bridge Pylons,
+   * and Textured 3rd Mainland Lagoon Water with Sun-Path Reflections & Bridge Support Piers.
    */
   private draw3DSkyAndHorizon(
     ctx: CanvasRenderingContext2D,
@@ -2529,102 +2610,156 @@ export class AgberoGameEngine {
     const skyGrad = ctx.createLinearGradient(0, Math.min(0, top), 0, HORIZON_Y);
     if (stageMod === 0) {
       // Stage 1: Lagos Golden Hour Sunset
-      skyGrad.addColorStop(0, '#0F081D');
-      skyGrad.addColorStop(0.45, '#3B123C');
-      skyGrad.addColorStop(0.78, '#9A2B2B');
-      skyGrad.addColorStop(1, '#FF9E1B');
+      skyGrad.addColorStop(0, '#0B0617');
+      skyGrad.addColorStop(0.38, '#2C0F34');
+      skyGrad.addColorStop(0.72, '#8F242C');
+      skyGrad.addColorStop(0.92, '#E06419');
+      skyGrad.addColorStop(1, '#FFAC2E');
     } else if (stageMod === 1) {
       // Stage 2: Eko Bridge Neon Cyberpunk Dusk
-      skyGrad.addColorStop(0, '#050511');
-      skyGrad.addColorStop(0.5, '#130D33');
-      skyGrad.addColorStop(0.85, '#3B0F54');
+      skyGrad.addColorStop(0, '#04040E');
+      skyGrad.addColorStop(0.45, '#110C2E');
+      skyGrad.addColorStop(0.82, '#340E4D');
       skyGrad.addColorStop(1, '#00F5D4');
     } else {
       // Stage 3: Lekki-Ikoyi Monsoon Storm Sky
-      skyGrad.addColorStop(0, '#040914');
-      skyGrad.addColorStop(0.55, '#0F1E36');
-      skyGrad.addColorStop(0.88, '#1E3A5F');
+      skyGrad.addColorStop(0, '#030711');
+      skyGrad.addColorStop(0.5, '#0D1B30');
+      skyGrad.addColorStop(0.85, '#1B3556');
       skyGrad.addColorStop(1, '#38BDF8');
     }
     ctx.fillStyle = skyGrad;
     ctx.fillRect(left, top, width, HORIZON_Y - top + 4);
 
+    // Layered Atmospheric Horizon Cloud Bands
+    const cloudDrift = (this.elapsedTime * 6) % 320;
+    const cloudColor =
+      stageMod === 0
+        ? 'rgba(255, 140, 50, 0.14)'
+        : stageMod === 1
+        ? 'rgba(168, 85, 247, 0.14)'
+        : 'rgba(56, 189, 248, 0.12)';
+    ctx.fillStyle = cloudColor;
+    for (let cx = left - 160 + cloudDrift; cx < left + width + 160; cx += 280) {
+      ctx.beginPath();
+      ctx.ellipse(cx, HORIZON_Y - 125, 130, 14, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + 85, HORIZON_Y - 92, 105, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Giant Glowing Sunset / Synthwave Sun Disc at the Vanishing Point
     const sunY = HORIZON_Y - 38;
     const sunRadius = 86;
-    const sunGrad = ctx.createRadialGradient(vanishX, sunY, 8, vanishX, sunY, sunRadius * 1.6);
+    const sunGrad = ctx.createRadialGradient(vanishX, sunY, 8, vanishX, sunY, sunRadius * 1.65);
     if (stageMod === 0) {
-      sunGrad.addColorStop(0, '#FFFDF0');
-      sunGrad.addColorStop(0.45, '#FFCC00');
-      sunGrad.addColorStop(0.75, 'rgba(255, 69, 0, 0.45)');
+      sunGrad.addColorStop(0, '#FFFDF5');
+      sunGrad.addColorStop(0.38, '#FFD633');
+      sunGrad.addColorStop(0.7, 'rgba(255, 82, 18, 0.48)');
       sunGrad.addColorStop(1, 'rgba(255, 69, 0, 0)');
     } else {
-      sunGrad.addColorStop(0, '#E0F2FE');
-      sunGrad.addColorStop(0.45, '#00F5D4');
-      sunGrad.addColorStop(0.75, 'rgba(168, 85, 247, 0.45)');
+      sunGrad.addColorStop(0, '#F0F9FF');
+      sunGrad.addColorStop(0.42, '#00F5D4');
+      sunGrad.addColorStop(0.72, 'rgba(168, 85, 247, 0.45)');
       sunGrad.addColorStop(1, 'rgba(168, 85, 247, 0)');
     }
     ctx.fillStyle = sunGrad;
     ctx.beginPath();
-    ctx.arc(vanishX, sunY, sunRadius * 1.6, 0, Math.PI * 2);
+    ctx.arc(vanishX, sunY, sunRadius * 1.65, 0, Math.PI * 2);
     ctx.fill();
 
-    // Iconic Lekki-Ikoyi A-Frame Cable-Stay Suspension Bridge Tower rising on the Horizon
+    // Iconic Lekki-Ikoyi A-Frame Cable-Stay Suspension Bridge Tower with Steel Cross-Bracing & Aviation Beacons
     const towerX = vanishX;
-    const towerTopY = HORIZON_Y - 145;
-    ctx.strokeStyle = '#120E1E';
-    ctx.lineWidth = 3;
-    for (let c = 1; c <= 7; c++) {
+    const towerTopY = HORIZON_Y - 152;
+    ctx.strokeStyle = 'rgba(22, 17, 36, 0.9)';
+    ctx.lineWidth = 2.2;
+    for (let c = 1; c <= 8; c++) {
       ctx.beginPath();
-      ctx.moveTo(towerX, towerTopY + 18);
-      ctx.lineTo(towerX - 45 - c * 36, HORIZON_Y);
-      ctx.moveTo(towerX, towerTopY + 18);
-      ctx.lineTo(towerX + 45 + c * 36, HORIZON_Y);
+      ctx.moveTo(towerX - 3, towerTopY + 16 + c * 2);
+      ctx.lineTo(towerX - 42 - c * 34, HORIZON_Y);
+      ctx.moveTo(towerX + 3, towerTopY + 16 + c * 2);
+      ctx.lineTo(towerX + 42 + c * 34, HORIZON_Y);
       ctx.stroke();
     }
 
-    // Center A-Frame Concrete Pylon Silhouette
-    ctx.fillStyle = '#0D0B14';
+    // Center A-Frame Concrete Pylon with 3D Edge Rim-Lighting
+    const pylonGrad = ctx.createLinearGradient(towerX - 34, towerTopY, towerX + 34, HORIZON_Y);
+    pylonGrad.addColorStop(0, '#1D182B');
+    pylonGrad.addColorStop(0.5, '#0F0C18');
+    pylonGrad.addColorStop(1, '#231B33');
+    ctx.fillStyle = pylonGrad;
     ctx.beginPath();
-    ctx.moveTo(towerX - 6, towerTopY);
-    ctx.lineTo(towerX + 6, towerTopY);
-    ctx.lineTo(towerX + 34, HORIZON_Y);
-    ctx.lineTo(towerX + 20, HORIZON_Y);
-    ctx.lineTo(towerX, towerTopY + 42);
-    ctx.lineTo(towerX - 20, HORIZON_Y);
-    ctx.lineTo(towerX - 34, HORIZON_Y);
+    ctx.moveTo(towerX - 7, towerTopY);
+    ctx.lineTo(towerX + 7, towerTopY);
+    ctx.lineTo(towerX + 36, HORIZON_Y);
+    ctx.lineTo(towerX + 21, HORIZON_Y);
+    ctx.lineTo(towerX, towerTopY + 44);
+    ctx.lineTo(towerX - 21, HORIZON_Y);
+    ctx.lineTo(towerX - 36, HORIZON_Y);
     ctx.closePath();
     ctx.fill();
 
-    // Distant Lagos Island / Victoria Island Skyscraper Skyline Silhouettes
+    // Horizontal Pylon Cross-Strut & Red Aircraft Warning Beacon at Peak
+    ctx.fillRect(towerX - 18, towerTopY + 76, 36, 7);
+    const beaconPulse = 0.55 + 0.45 * Math.sin(this.elapsedTime * 8);
+    ctx.fillStyle = `rgba(255, 35, 35, ${beaconPulse})`;
+    ctx.beginPath();
+    ctx.arc(towerX, towerTopY - 2, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Distant Lagos Island / Victoria Island Skyscraper Skyline with 3D Depth faces & Rooftop Masts
     const buildings = [
-      { dx: -480, w: 46, h: 68 },
-      { dx: -425, w: 38, h: 92 },
-      { dx: -378, w: 54, h: 55 },
-      { dx: -315, w: 42, h: 110 },
-      { dx: -265, w: 48, h: 74 },
-      { dx: -210, w: 34, h: 48 },
-      { dx: 185, w: 40, h: 58 },
-      { dx: 232, w: 50, h: 105 },
-      { dx: 290, w: 36, h: 76 },
-      { dx: 335, w: 58, h: 88 },
-      { dx: 402, w: 44, h: 64 },
-      { dx: 455, w: 52, h: 96 },
+      { dx: -510, w: 48, h: 74, spire: true },
+      { dx: -450, w: 40, h: 102, spire: false },
+      { dx: -398, w: 56, h: 62, spire: false },
+      { dx: -332, w: 44, h: 122, spire: true },
+      { dx: -278, w: 50, h: 82, spire: false },
+      { dx: -218, w: 36, h: 52, spire: false },
+      { dx: 185, w: 42, h: 62, spire: false },
+      { dx: 235, w: 52, h: 114, spire: true },
+      { dx: 296, w: 38, h: 82, spire: false },
+      { dx: 344, w: 60, h: 96, spire: true },
+      { dx: 414, w: 46, h: 68, spire: false },
+      { dx: 470, w: 54, h: 104, spire: false },
     ];
 
     const skyParallax = vanishX * 0.4 + ROAD_CENTER_X * 0.6;
     for (const b of buildings) {
       const bx = skyParallax + b.dx;
       const by = HORIZON_Y - b.h;
-      ctx.fillStyle = '#0D0B14';
+
+      // Main Building Front Facade
+      const bGrad = ctx.createLinearGradient(bx, by, bx + b.w, HORIZON_Y);
+      bGrad.addColorStop(0, '#161324');
+      bGrad.addColorStop(1, '#0B0913');
+      ctx.fillStyle = bGrad;
       ctx.fillRect(bx, by, b.w, b.h);
 
-      // Glowing skyscraper office windows
-      ctx.fillStyle = stageMod === 1 ? 'rgba(0, 245, 212, 0.45)' : 'rgba(255, 204, 0, 0.42)';
-      for (let wy = by + 8; wy < HORIZON_Y - 8; wy += 12) {
-        for (let wx = bx + 6; wx < bx + b.w - 8; wx += 10) {
+      // 3D Sun-Lit Inner Side Edge on Building
+      const isLeftBuilding = b.dx < 0;
+      ctx.fillStyle =
+        stageMod === 0 ? 'rgba(255, 165, 50, 0.25)' : 'rgba(0, 245, 212, 0.22)';
+      ctx.fillRect(isLeftBuilding ? bx + b.w - 3 : bx, by, 3, b.h);
+
+      // Rooftop Communication Mast & Red Aviation Beacon
+      if (b.spire) {
+        ctx.strokeStyle = '#262138';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx + b.w / 2, by);
+        ctx.lineTo(bx + b.w / 2, by - 16);
+        ctx.stroke();
+        ctx.fillStyle = `rgba(255, 46, 46, ${beaconPulse})`;
+        ctx.beginPath();
+        ctx.arc(bx + b.w / 2, by - 17, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Glowing Glass Curtain-Wall Office Windows
+      ctx.fillStyle = stageMod === 1 ? 'rgba(0, 245, 212, 0.48)' : 'rgba(255, 208, 70, 0.45)';
+      for (let wy = by + 8; wy < HORIZON_Y - 8; wy += 10) {
+        for (let wx = bx + 5; wx < bx + b.w - 7; wx += 9) {
           if ((wx + wy) % 3 !== 0) {
-            ctx.fillRect(wx, wy, 4, 5);
+            ctx.fillRect(wx, wy, 4, 4.5);
           }
         }
       }
@@ -2633,48 +2768,78 @@ export class AgberoGameEngine {
     // Lagos Lagoon Water Stretching from Horizon Downward on Both Sides of the Bridge
     const waterGrad = ctx.createLinearGradient(0, HORIZON_Y, 0, LOGICAL_HEIGHT + 400);
     if (stageMod === 0) {
-      waterGrad.addColorStop(0, '#3D1D2E');
-      waterGrad.addColorStop(0.25, '#1F1429');
-      waterGrad.addColorStop(1, '#09070F');
+      waterGrad.addColorStop(0, '#4A2034');
+      waterGrad.addColorStop(0.22, '#23162E');
+      waterGrad.addColorStop(0.65, '#110C1C');
+      waterGrad.addColorStop(1, '#07060C');
     } else if (stageMod === 1) {
-      waterGrad.addColorStop(0, '#19123B');
-      waterGrad.addColorStop(0.3, '#0B0B24');
-      waterGrad.addColorStop(1, '#05050D');
+      waterGrad.addColorStop(0, '#1B1442');
+      waterGrad.addColorStop(0.3, '#0C0C26');
+      waterGrad.addColorStop(1, '#04040B');
     } else {
-      waterGrad.addColorStop(0, '#132842');
-      waterGrad.addColorStop(0.3, '#0A1628');
+      waterGrad.addColorStop(0, '#162F4D');
+      waterGrad.addColorStop(0.3, '#0B182B');
       waterGrad.addColorStop(1, '#040811');
     }
     ctx.fillStyle = waterGrad;
     ctx.fillRect(left, HORIZON_Y, width, LOGICAL_HEIGHT - HORIZON_Y + 500);
 
-    // Calm, Steady Lagoon Water Reflections (Slow drift so peripheral vision stays relaxed)
+    // Shoreline Horizon Mist & Shimmering Lagoon Water Reflections
+    const mistGrad = ctx.createLinearGradient(0, HORIZON_Y - 6, 0, HORIZON_Y + 26);
+    mistGrad.addColorStop(0, 'rgba(255, 190, 100, 0)');
+    mistGrad.addColorStop(
+      0.5,
+      stageMod === 0 ? 'rgba(255, 160, 60, 0.22)' : 'rgba(0, 245, 212, 0.16)'
+    );
+    mistGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = mistGrad;
+    ctx.fillRect(left, HORIZON_Y - 6, width, 32);
+
     ctx.strokeStyle =
-      stageMod === 1 ? 'rgba(0, 245, 212, 0.11)' : 'rgba(255, 180, 40, 0.12)';
-    const waterDrift = (this.sceneryScrollOffset * 0.18) % 180;
-    for (let wy = -380 + waterDrift; wy < 820; wy += 180) {
+      stageMod === 1 ? 'rgba(0, 245, 212, 0.14)' : 'rgba(255, 185, 55, 0.16)';
+    const waterDrift = (this.sceneryScrollOffset * 0.18) % 160;
+    for (let wy = -380 + waterDrift; wy < 820; wy += 160) {
       const pLeft = this.project3D(ROAD_LEFT - 180, wy);
       const pRight = this.project3D(ROAD_RIGHT + 180, wy);
       ctx.lineWidth = Math.max(1, 2.5 * pLeft.scale);
       ctx.beginPath();
-      ctx.moveTo(pLeft.x - 110 * pLeft.scale, pLeft.y);
-      ctx.lineTo(pLeft.x - 25 * pLeft.scale, pLeft.y);
-      ctx.moveTo(pRight.x + 25 * pRight.scale, pRight.y);
-      ctx.lineTo(pRight.x + 110 * pRight.scale, pRight.y);
+      ctx.moveTo(pLeft.x - 130 * pLeft.scale, pLeft.y);
+      ctx.lineTo(pLeft.x - 20 * pLeft.scale, pLeft.y);
+      ctx.moveTo(pRight.x + 20 * pRight.scale, pRight.y);
+      ctx.lineTo(pRight.x + 130 * pRight.scale, pRight.y);
       ctx.stroke();
     }
   }
 
   /**
-   * 2. Renders the 3D Perspective Segmented Highway, Concrete Barriers, Rumble Strips,
-   * Lane Dividers, Bridge Expansion Joints & 3D Streetlight Poles curving & arching to the Vanishing Point.
+   * 2. Renders the 3D Perspective Segmented Highway with Photorealistic Worn Asphalt Texturing,
+   * Oil/Bitumen Center Streaks, Concrete Bridge Piers Descending into the Lagoon,
+   * Weathered Concrete Jersey Barriers, Rumble Strips & Metallic 3D Streetlight Poles.
    */
   private draw3DExpressway(ctx: CanvasRenderingContext2D) {
     const FAR_Y = -480;
     const NEAR_Y = 920;
 
-    // 1 & 2. Render Segmented 3D Curved & Arched Bridge Apron + Asphalt Road Deck
-    const deckStep = 70;
+    // 0. 3rd Mainland Bridge Heavy Concrete Support Piers descending from under the bridge deck into the Lagoon
+    const pierPeriod = 320;
+    const pierOffset = this.asphaltGrainOffset % pierPeriod;
+    for (let wy = FAR_Y + pierOffset; wy < NEAR_Y - 120; wy += pierPeriod) {
+      const pL = this.project3D(ROAD_LEFT - 26, wy);
+      const pR = this.project3D(ROAD_RIGHT + 26, wy);
+      const pierW = Math.max(6, 26 * pL.scale);
+      const pierH = Math.max(16, 115 * pL.scale);
+
+      const pierGradL = ctx.createLinearGradient(pL.x - pierW, 0, pL.x + pierW, 0);
+      pierGradL.addColorStop(0, '#0D0B12');
+      pierGradL.addColorStop(0.5, '#272433');
+      pierGradL.addColorStop(1, '#12101A');
+      ctx.fillStyle = pierGradL;
+      ctx.fillRect(pL.x - pierW / 2, pL.y, pierW, pierH);
+      ctx.fillRect(pR.x - pierW / 2, pR.y, pierW, pierH);
+    }
+
+    // 1 & 2. Render Segmented 3D Curved & Arched Bridge Apron + Realistic Multi-Tone Asphalt Road Deck
+    const deckStep = 65;
     for (let wy = FAR_Y; wy < NEAR_Y; wy += deckStep) {
       const wyNext = Math.min(NEAR_Y, wy + deckStep + 2);
       const pFL = this.project3D(ROAD_LEFT, wy);
@@ -2682,18 +2847,24 @@ export class AgberoGameEngine {
       const pNL = this.project3D(ROAD_LEFT, wyNext);
       const pNR = this.project3D(ROAD_RIGHT, wyNext);
 
-      // Bridge Concrete Under-Deck Apron Slice
-      ctx.fillStyle = '#14121B';
+      // Bridge Concrete Under-Deck Apron Slice with subtle bevel
+      ctx.fillStyle = '#15131D';
       ctx.beginPath();
-      ctx.moveTo(pFL.x - 42 * pFL.scale, pFL.y);
-      ctx.lineTo(pFR.x + 42 * pFR.scale, pFR.y);
-      ctx.lineTo(pNR.x + 42 * pNR.scale, pNR.y);
-      ctx.lineTo(pNL.x - 42 * pNL.scale, pNL.y);
+      ctx.moveTo(pFL.x - 44 * pFL.scale, pFL.y);
+      ctx.lineTo(pFR.x + 44 * pFR.scale, pFR.y);
+      ctx.lineTo(pNR.x + 44 * pNR.scale, pNR.y);
+      ctx.lineTo(pNL.x - 44 * pNL.scale, pNL.y);
       ctx.closePath();
       ctx.fill();
 
-      // Main 3D Asphalt Slice
-      ctx.fillStyle = wy < -80 ? '#1C1826' : '#211E2C';
+      // Main 3D Asphalt Slice with Horizontal Depth & Crown Shading
+      const sliceGrad = ctx.createLinearGradient(pNL.x, 0, pNR.x, 0);
+      sliceGrad.addColorStop(0, '#181622');
+      sliceGrad.addColorStop(0.15, '#252232');
+      sliceGrad.addColorStop(0.5, '#2A2738');
+      sliceGrad.addColorStop(0.85, '#252232');
+      sliceGrad.addColorStop(1, '#181622');
+      ctx.fillStyle = sliceGrad;
       ctx.beginPath();
       ctx.moveTo(pFL.x, pFL.y);
       ctx.lineTo(pFR.x, pFR.y);
@@ -2702,31 +2873,81 @@ export class AgberoGameEngine {
       ctx.closePath();
       ctx.fill();
 
-      // Subtle 3D Lane Center Tire-Polish Sheen following the 3D curve
+      // Realistic Dual Tire-Wear Polish Tracks & Center Dark Oil/Bitumen Drip Strip per Lane
       for (let lane = 0; lane < 3; lane++) {
         const laneX = LANE_CENTERS[lane];
-        const pL1 = this.project3D(laneX, wy);
-        const pL2 = this.project3D(laneX, wyNext);
-        ctx.strokeStyle = 'rgba(255, 190, 60, 0.045)';
-        ctx.lineWidth = Math.max(6, 36 * pL2.scale);
+
+        // Dark oil/tar center strip where vehicle engines drip
+        const pOil1 = this.project3D(laneX, wy);
+        const pOil2 = this.project3D(laneX, wyNext);
+        ctx.strokeStyle = 'rgba(10, 9, 15, 0.32)';
+        ctx.lineWidth = Math.max(4, 24 * pOil2.scale);
         ctx.beginPath();
-        ctx.moveTo(pL1.x, pL1.y);
-        ctx.lineTo(pL2.x, pL2.y);
+        ctx.moveTo(pOil1.x, pOil1.y);
+        ctx.lineTo(pOil2.x, pOil2.y);
         ctx.stroke();
+
+        // Left & Right polished tire tracks in each lane
+        for (const wheelTrackOffset of [-34, 34]) {
+          const pT1 = this.project3D(laneX + wheelTrackOffset, wy);
+          const pT2 = this.project3D(laneX + wheelTrackOffset, wyNext);
+          ctx.strokeStyle = 'rgba(255, 210, 110, 0.048)';
+          ctx.lineWidth = Math.max(3, 18 * pT2.scale);
+          ctx.beginPath();
+          ctx.moveTo(pT1.x, pT1.y);
+          ctx.lineTo(pT2.x, pT2.y);
+          ctx.stroke();
+        }
       }
     }
 
-    // Horizontal 3rd Mainland Bridge Expansion Joints scrolling smoothly in 3D perspective
+    // 2B. 3D Projected Asphalt Micro-Aggregate Tar Speckles & Sealed Road Cracks (Moves smoothly in 3D perspective!)
+    const specklePeriod = 140;
+    const speckleOffset = this.asphaltGrainOffset % specklePeriod;
+    for (let wy = FAR_Y + speckleOffset; wy < NEAR_Y; wy += specklePeriod) {
+      const rowSeed = Math.round((wy - this.asphaltGrainOffset) / specklePeriod);
+      for (let lane = 0; lane < 3; lane++) {
+        const lx = LANE_CENTERS[lane] + ((rowSeed * 37 + lane * 53) % 76) - 38;
+        const pSpeck = this.project3D(lx, wy);
+        if (pSpeck.scale > 0.3) {
+          // Tar patch / aggregate fleck
+          ctx.fillStyle = 'rgba(255, 245, 220, 0.08)';
+          ctx.fillRect(
+            pSpeck.x,
+            pSpeck.y,
+            Math.max(1.5, 6 * pSpeck.scale),
+            Math.max(1, 2.5 * pSpeck.scale)
+          );
+          ctx.fillStyle = 'rgba(8, 7, 12, 0.35)';
+          ctx.fillRect(
+            pSpeck.x - 14 * pSpeck.scale,
+            pSpeck.y + 4 * pSpeck.scale,
+            Math.max(2, 9 * pSpeck.scale),
+            Math.max(1, 3 * pSpeck.scale)
+          );
+        }
+      }
+    }
+
+    // Horizontal 3rd Mainland Bridge Steel Expansion Joints with Metallic Specular Highlight
     const seamPeriod = 220;
     const seamOffset = this.asphaltGrainOffset % seamPeriod;
     for (let wy = FAR_Y + seamOffset; wy < NEAR_Y; wy += seamPeriod) {
       const pL = this.project3D(ROAD_LEFT, wy);
       const pR = this.project3D(ROAD_RIGHT, wy);
-      ctx.strokeStyle = 'rgba(12, 10, 16, 0.52)';
-      ctx.lineWidth = Math.max(1, 3.2 * pL.scale);
+      ctx.strokeStyle = 'rgba(9, 8, 13, 0.72)';
+      ctx.lineWidth = Math.max(1.2, 3.8 * pL.scale);
       ctx.beginPath();
       ctx.moveTo(pL.x, pL.y);
       ctx.lineTo(pR.x, pR.y);
+      ctx.stroke();
+
+      // Metallic expansion joint lip highlight
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.16)';
+      ctx.lineWidth = Math.max(0.8, 1.6 * pL.scale);
+      ctx.beginPath();
+      ctx.moveTo(pL.x, pL.y + 2 * pL.scale);
+      ctx.lineTo(pR.x, pR.y + 2 * pL.scale);
       ctx.stroke();
     }
 
@@ -2868,11 +3089,15 @@ export class AgberoGameEngine {
     const pBR = this.project3D(x2, y2);
     const pBL = this.project3D(x1, y2);
 
-    const hFar = 24 * pTL.scale;
-    const hNear = 24 * pBL.scale;
+    const hFar = 26 * pTL.scale;
+    const hNear = 26 * pBL.scale;
 
-    // Inner traffic-facing vertical concrete wall
-    ctx.fillStyle = isLeft ? '#575366' : '#575366';
+    // Inner traffic-facing vertical concrete wall with realistic weathered gradient & grime at base
+    const wallGrad = ctx.createLinearGradient(0, pBR.y - hNear, 0, pBR.y);
+    wallGrad.addColorStop(0, '#726D82');
+    wallGrad.addColorStop(0.65, '#524E61');
+    wallGrad.addColorStop(1, '#2D2A37');
+    ctx.fillStyle = wallGrad;
     ctx.beginPath();
     if (isLeft) {
       ctx.moveTo(pTR.x, pTR.y);
@@ -2888,10 +3113,13 @@ export class AgberoGameEngine {
     ctx.closePath();
     ctx.fill();
 
-    // Raised Top Cap of Concrete Barrier
-    ctx.fillStyle = '#9E98AD';
+    // Raised Top Beveled Cap of Concrete Jersey Barrier
+    const capGrad = ctx.createLinearGradient(pBL.x, 0, pBR.x, 0);
+    capGrad.addColorStop(0, isLeft ? '#847E96' : '#B5B0C4');
+    capGrad.addColorStop(1, isLeft ? '#B5B0C4' : '#847E96');
+    ctx.fillStyle = capGrad;
     ctx.strokeStyle = '#0D0C10';
-    ctx.lineWidth = Math.max(1, 3 * pBL.scale);
+    ctx.lineWidth = Math.max(1, 2.5 * pBL.scale);
     ctx.beginPath();
     ctx.moveTo(pTL.x, pTL.y - hFar);
     ctx.lineTo(pTR.x, pTR.y - hFar);
@@ -2901,15 +3129,39 @@ export class AgberoGameEngine {
     ctx.fill();
     ctx.stroke();
 
+    // Top Galvanized Steel Bridge Handrail Pipe above the concrete barrier
+    if (pBL.scale > 0.25) {
+      const railFar = 40 * pTL.scale;
+      const railNear = 40 * pBL.scale;
+      const railXFar = isLeft ? (pTL.x + pTR.x) * 0.5 : (pTL.x + pTR.x) * 0.5;
+      const railXNear = isLeft ? (pBL.x + pBR.x) * 0.5 : (pBL.x + pBR.x) * 0.5;
+
+      // Vertical rail stanchion post
+      ctx.strokeStyle = '#3F3C4D';
+      ctx.lineWidth = Math.max(1, 2.2 * pBL.scale);
+      ctx.beginPath();
+      ctx.moveTo(railXNear, pBR.y - hNear);
+      ctx.lineTo(railXNear, pBR.y - railNear);
+      ctx.stroke();
+
+      // Continuous metallic handrail bar
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = Math.max(1, 2.5 * pBL.scale);
+      ctx.beginPath();
+      ctx.moveTo(railXFar, pTR.y - railFar);
+      ctx.lineTo(railXNear, pBR.y - railNear);
+      ctx.stroke();
+    }
+
     // Glowing Amber Barrier Reflector
     const refX = isLeft ? (pTR.x + pBR.x) / 2 : (pTL.x + pBL.x) / 2;
-    const refY = (pTR.y + pBR.y) / 2 - (hFar + hNear) * 0.25;
+    const refY = (pTR.y + pBR.y) / 2 - (hFar + hNear) * 0.28;
     ctx.fillStyle = '#FF5500';
     ctx.fillRect(
       refX - 2 * pBL.scale,
       refY - 3 * pBL.scale,
-      Math.max(1.5, 4 * pBL.scale),
-      Math.max(2, 6 * pBL.scale)
+      Math.max(1.5, 4.5 * pBL.scale),
+      Math.max(2, 6.5 * pBL.scale)
     );
   }
 
@@ -3316,27 +3568,48 @@ export class AgberoGameEngine {
     ctx.fill();
     ctx.stroke();
 
-    // 5. Tall 3D Rear Vertical Bus Body Facing Camera
+    // 5. Tall 3D Rear Vertical Bus Body Facing Camera with Automotive Metallic Paint & Weathering
     const rearTopY = -hh + 44;
     const rearH = h - 46;
     const bodyGrad = ctx.createLinearGradient(-hw, rearTopY, hw, rearTopY);
-    bodyGrad.addColorStop(0, '#FFD633');
-    bodyGrad.addColorStop(0.5, '#FFCC00');
-    bodyGrad.addColorStop(1, '#D49200');
+    bodyGrad.addColorStop(0, '#FFE052');
+    bodyGrad.addColorStop(0.22, '#FFCC00');
+    bodyGrad.addColorStop(0.75, '#E6A200');
+    bodyGrad.addColorStop(1, '#B37700');
 
     ctx.fillStyle = bodyGrad;
     ctx.strokeStyle = '#0D0C10';
-    ctx.lineWidth = 5.5;
+    ctx.lineWidth = 5;
     this.fillRoundedRect(ctx, -hw, rearTopY, w, rearH, 12);
     this.strokeRoundedRect(ctx, -hw, rearTopY, w, rearH, 12);
 
-    // Center Vertical Rear Double-Door Seam & Hinges
+    // Metallic Automotive Specular Vertical Sheen on Left Body Curve & Corrugated Steel Ribs
+    ctx.fillStyle = 'rgba(255, 253, 240, 0.35)';
+    ctx.fillRect(-hw + 6, rearTopY + 18, 5, rearH - 36);
+
+    ctx.strokeStyle = 'rgba(130, 82, 0, 0.35)';
+    ctx.lineWidth = 1.5;
+    for (let ribY = rearTopY + 72; ribY < hh - 34; ribY += 6) {
+      ctx.beginPath();
+      ctx.moveTo(-hw + 5, ribY);
+      ctx.lineTo(hw - 5, ribY);
+      ctx.stroke();
+    }
+
+    // Center Vertical Rear Double-Door Seam, Steel Hinges & Chrome Latch Handle
     ctx.strokeStyle = '#0D0C10';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(0, rearTopY + 22);
     ctx.lineTo(0, hh - 20);
     ctx.stroke();
+
+    // Door Hinges & Chrome Handle
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-5, rearTopY + 36, 10, 4);
+    ctx.fillRect(-5, hh - 46, 10, 4);
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(-7, hh - 62, 6, 3);
 
     // Top Black & Yellow Route Header Board ("VI - LEKKI", "CMS - OBALENDE")
     ctx.fillStyle = '#0D0C10';
@@ -3347,10 +3620,14 @@ export class AgberoGameEngine {
     ctx.textBaseline = 'middle';
     ctx.fillText(slogan, 0, rearTopY + 14.5);
 
-    // 6. 3D Rear Split Glass Window with Passenger Silhouettes & Glare
+    // 6. 3D Rear Split Glass Window with Rubber Gasket Seal, Passenger Silhouettes & Sky Glare
     const winY = rearTopY + 27;
     const winH = 38;
-    ctx.fillStyle = '#0F172A';
+    const glassGrad = ctx.createLinearGradient(0, winY, 0, winY + winH);
+    glassGrad.addColorStop(0, '#090F1D');
+    glassGrad.addColorStop(0.6, '#15233D');
+    glassGrad.addColorStop(1, '#1E293B');
+    ctx.fillStyle = glassGrad;
     ctx.strokeStyle = '#0D0C10';
     ctx.lineWidth = 4;
     this.fillRoundedRect(ctx, -hw + 10, winY, w / 2 - 13, winH, 5);
@@ -3358,32 +3635,43 @@ export class AgberoGameEngine {
     this.fillRoundedRect(ctx, 3, winY, w / 2 - 13, winH, 5);
     this.strokeRoundedRect(ctx, 3, winY, w / 2 - 13, winH, 5);
 
-    // Silhouettes of Danfo passengers seen through rear window
-    ctx.fillStyle = '#1E293B';
+    // Silhouettes of Danfo passengers & headrests seen through rear window
+    ctx.fillStyle = '#0B111E';
     ctx.beginPath();
-    ctx.arc(-22, winY + 18, 8, 0, Math.PI * 2);
-    ctx.arc(20, winY + 18, 8, 0, Math.PI * 2);
+    ctx.arc(-22, winY + 18, 7.5, 0, Math.PI * 2);
+    ctx.arc(20, winY + 18, 7.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillRect(-32, winY + 25, 20, 11);
-    ctx.fillRect(10, winY + 25, 20, 11);
+    ctx.fillRect(-31, winY + 25, 18, 11);
+    ctx.fillRect(11, winY + 25, 18, 11);
 
-    // Diagonal sky reflection streak on rear glass
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+    // Diagonal sky reflection streak on both rear glass panes
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.28)';
     ctx.beginPath();
     ctx.moveTo(-hw + 14, winY + 3);
-    ctx.lineTo(-hw + 26, winY + 3);
-    ctx.lineTo(-hw + 18, winY + winH - 3);
+    ctx.lineTo(-hw + 25, winY + 3);
+    ctx.lineTo(-hw + 17, winY + winH - 3);
     ctx.lineTo(-hw + 12, winY + winH - 3);
+    ctx.moveTo(10, winY + 3);
+    ctx.lineTo(20, winY + 3);
+    ctx.lineTo(12, winY + winH - 3);
+    ctx.lineTo(7, winY + winH - 3);
     ctx.closePath();
     ctx.fill();
 
-    // 7. Classic Lagos Black & Red Waist Stripes & Rear Bumper Sticker
+    // 7. Classic Lagos Black & Red Waist Stripes, Weathering Rust/Soot & Rear Bumper Sticker
     const waistY = winY + winH + 7;
     ctx.fillStyle = '#0D0C10';
     ctx.fillRect(-hw + 3, waistY, w - 6, 18);
 
     ctx.fillStyle = '#FF2E2E';
     ctx.fillRect(-hw + 6, waistY + 18, w - 12, 5);
+
+    // Diesel exhaust soot smudge near bottom-left tailpipe
+    const sootGrad = ctx.createRadialGradient(-hw + 18, hh - 18, 2, -hw + 18, hh - 18, 22);
+    sootGrad.addColorStop(0, 'rgba(12, 11, 16, 0.55)');
+    sootGrad.addColorStop(1, 'rgba(12, 11, 16, 0)');
+    ctx.fillStyle = sootGrad;
+    ctx.fillRect(-hw + 2, hh - 38, 34, 28);
 
     // Iconic Danfo Slogan Decal across the black rear beltline
     ctx.fillStyle = '#FFFDF7';
@@ -3392,23 +3680,35 @@ export class AgberoGameEngine {
     ctx.textBaseline = 'middle';
     ctx.fillText('NO PADDY FOR JUNGLE', 0, waistY + 9.5);
 
-    // 8. 3D Rear Tail-Light Clusters, Amber Blinkers & Nigerian License Plate
+    // 8. 3D Rear Tail-Light Clusters with Glowing Inner Bulb Cores, Reverse Lamps & Nigerian License Plate
     const lightY = hh - 32;
     // Left Tail-Light Housing
-    ctx.fillStyle = '#FF2E2E';
+    ctx.fillStyle = '#B91C1C';
     ctx.strokeStyle = '#0D0C10';
     ctx.lineWidth = 3.5;
-    this.fillRoundedRect(ctx, -hw + 6, lightY, 24, 14, 3);
-    this.strokeRoundedRect(ctx, -hw + 6, lightY, 24, 14, 3);
+    this.fillRoundedRect(ctx, -hw + 6, lightY, 26, 14, 3);
+    this.strokeRoundedRect(ctx, -hw + 6, lightY, 26, 14, 3);
     ctx.fillStyle = '#FF9500';
-    ctx.fillRect(-hw + 7, lightY + 2, 8, 10);
+    ctx.fillRect(-hw + 7, lightY + 2, 7, 10);
+    ctx.fillStyle = '#FF4D4D';
+    ctx.fillRect(-hw + 15, lightY + 2, 10, 10);
+    ctx.fillStyle = '#FFF5F5';
+    ctx.fillRect(-hw + 18, lightY + 4, 4, 5);
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(-hw + 26, lightY + 3, 4, 8);
 
     // Right Tail-Light Housing
-    ctx.fillStyle = '#FF2E2E';
-    this.fillRoundedRect(ctx, hw - 30, lightY, 24, 14, 3);
-    this.strokeRoundedRect(ctx, hw - 30, lightY, 24, 14, 3);
+    ctx.fillStyle = '#B91C1C';
+    this.fillRoundedRect(ctx, hw - 32, lightY, 26, 14, 3);
+    this.strokeRoundedRect(ctx, hw - 32, lightY, 26, 14, 3);
     ctx.fillStyle = '#FF9500';
-    ctx.fillRect(hw - 15, lightY + 2, 8, 10);
+    ctx.fillRect(hw - 14, lightY + 2, 7, 10);
+    ctx.fillStyle = '#FF4D4D';
+    ctx.fillRect(hw - 25, lightY + 2, 10, 10);
+    ctx.fillStyle = '#FFF5F5';
+    ctx.fillRect(hw - 22, lightY + 4, 4, 5);
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(hw - 30, lightY + 3, 4, 8);
 
     // Center Lagos Commercial Yellow/Black Number Plate ("LSR-882X")
     ctx.fillStyle = '#FFCC00';
@@ -3508,10 +3808,14 @@ export class AgberoGameEngine {
       );
     }
 
-    // 4. Arched 3D Black Tarpaulin Roof Canopy (Upper half of Keke)
+    // 4. Arched 3D Black Leatherette Tarpaulin Roof Canopy with Stitching Ribs
     const canopyTopY = -hh + 6;
     const canopyMidY = 6;
-    ctx.fillStyle = '#1E1D26';
+    const canopyGrad = ctx.createLinearGradient(-hw, canopyTopY, hw, canopyMidY);
+    canopyGrad.addColorStop(0, '#272631');
+    canopyGrad.addColorStop(0.5, '#1B1A22');
+    canopyGrad.addColorStop(1, '#121117');
+    ctx.fillStyle = canopyGrad;
     ctx.strokeStyle = '#0D0C10';
     ctx.lineWidth = 5;
     ctx.beginPath();
@@ -3523,36 +3827,58 @@ export class AgberoGameEngine {
     ctx.fill();
     ctx.stroke();
 
-    // Yellow top trim strip on tarpaulin roof
+    // Tarpaulin horizontal seam ribs & yellow top trim strip
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-hw + 10, canopyTopY + 11);
+    ctx.lineTo(hw - 10, canopyTopY + 11);
+    ctx.stroke();
+
     ctx.fillStyle = '#FFCC00';
     ctx.fillRect(-hw + 14, canopyTopY + 4, w - 28, 6);
 
-    // Clear Rear Vinyl Window with Rider & Passenger Silhouettes
+    // Clear Rear Vinyl Window with Rider & Passenger Silhouettes + Sky Glare
     const winW = w - 26;
     const winH = 28;
     const winY = canopyTopY + 16;
-    ctx.fillStyle = '#0F172A';
+    ctx.fillStyle = '#0D1526';
     ctx.strokeStyle = '#0D0C10';
     ctx.lineWidth = 3.5;
     this.fillRoundedRect(ctx, -winW / 2, winY, winW, winH, 6);
     this.strokeRoundedRect(ctx, -winW / 2, winY, winW, winH, 6);
 
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#253248';
     ctx.beginPath();
     ctx.arc(0, winY + 13, 7, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillRect(-10, winY + 19, 20, 8);
 
-    // 5. Lower Yellow Steel Rear Tailgate & Engine Tub Facing Camera
+    // Vinyl window diagonal sheen
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.25)';
+    ctx.beginPath();
+    ctx.moveTo(-winW / 2 + 5, winY + 3);
+    ctx.lineTo(-winW / 2 + 14, winY + 3);
+    ctx.lineTo(-winW / 2 + 8, winY + winH - 3);
+    ctx.lineTo(-winW / 2 + 3, winY + winH - 3);
+    ctx.closePath();
+    ctx.fill();
+
+    // 5. Lower Yellow Steel Rear Tailgate & Engine Tub Facing Camera with Metallic Paint &Louvers
     const tubGrad = ctx.createLinearGradient(-hw, canopyMidY, hw, canopyMidY);
-    tubGrad.addColorStop(0, '#FFD633');
-    tubGrad.addColorStop(0.5, '#FFCC00');
-    tubGrad.addColorStop(1, '#D99B00');
+    tubGrad.addColorStop(0, '#FFE052');
+    tubGrad.addColorStop(0.35, '#FFCC00');
+    tubGrad.addColorStop(0.8, '#D99B00');
+    tubGrad.addColorStop(1, '#A67200');
     ctx.fillStyle = tubGrad;
     ctx.strokeStyle = '#0D0C10';
     ctx.lineWidth = 5;
     this.fillRoundedRect(ctx, -hw, canopyMidY - 2, w, hh - canopyMidY - 4, 10);
     this.strokeRoundedRect(ctx, -hw, canopyMidY - 2, w, hh - canopyMidY - 4, 10);
+
+    // Metallic highlight strip on left curve of Keke body
+    ctx.fillStyle = 'rgba(255, 253, 240, 0.35)';
+    ctx.fillRect(-hw + 5, canopyMidY + 4, 4, hh - canopyMidY - 16);
 
     // Slogan Banner Plate on Rear Tailgate ("GOD DEY", "NO TIME")
     ctx.fillStyle = '#0D0C10';
@@ -3563,29 +3889,37 @@ export class AgberoGameEngine {
     ctx.textBaseline = 'middle';
     ctx.fillText(slogan, 0, canopyMidY + 13);
 
-    // Rear-Mounted Spare Keke Wheel on Tailgate
+    // Rear-Mounted Spare Keke Wheel on Tailgate with Chrome Hubcap Bolts
     ctx.fillStyle = '#18181F';
     ctx.strokeStyle = '#0D0C10';
     ctx.lineWidth = 3.5;
     ctx.beginPath();
-    ctx.arc(0, hh - 24, 13, 0, Math.PI * 2);
+    ctx.arc(0, hh - 24, 13.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#FFCC00';
+    ctx.fillStyle = '#CBD5E1';
     ctx.beginPath();
-    ctx.arc(0, hh - 24, 5, 0, Math.PI * 2);
+    ctx.arc(0, hh - 24, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0D0C10';
+    ctx.beginPath();
+    ctx.arc(0, hh - 24, 2.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Left & Right Glowing Red Brake Lights & Chrome Bumper Bar
-    ctx.fillStyle = '#FF2E2E';
-    ctx.strokeStyle = '#0D0C10';
-    ctx.lineWidth = 3;
-    this.fillRoundedRect(ctx, -hw + 6, hh - 22, 16, 10, 3);
-    this.strokeRoundedRect(ctx, -hw + 6, hh - 22, 16, 10, 3);
-    this.fillRoundedRect(ctx, hw - 22, hh - 22, 16, 10, 3);
-    this.strokeRoundedRect(ctx, hw - 22, hh - 22, 16, 10, 3);
+    // Left & Right Glowing Red Brake Lights with Inner Bulb Core & Chrome Bumper Bar
+    for (const lx of [-hw + 6, hw - 22]) {
+      ctx.fillStyle = '#B91C1C';
+      ctx.strokeStyle = '#0D0C10';
+      ctx.lineWidth = 3;
+      this.fillRoundedRect(ctx, lx, hh - 22, 16, 10, 3);
+      this.strokeRoundedRect(ctx, lx, hh - 22, 16, 10, 3);
+      ctx.fillStyle = '#FF4D4D';
+      ctx.fillRect(lx + 2, hh - 20, 8, 6);
+      ctx.fillStyle = '#FF9500';
+      ctx.fillRect(lx + 10, hh - 20, 4, 6);
+    }
 
-    ctx.fillStyle = '#CBD5E1';
+    ctx.fillStyle = '#E2E8F0';
     ctx.fillRect(-hw + 8, hh - 10, w - 16, 4);
   }
 
@@ -3790,12 +4124,13 @@ export class AgberoGameEngine {
     ctx.lineTo(hw + 2, barY + 4);
     ctx.stroke();
 
-    // 6. Rider Back & Torso in Iconic Yellow Agbero Reflective Vest (3D Rear View)
+    // 6. Rider Back & Torso in Iconic Yellow Agbero Reflective Vest with Fabric Creases & Leather Jacket Sleeves
     const torsoY = isWheelie ? -24 : -20;
     const vestGrad = ctx.createLinearGradient(-22, torsoY, 22, torsoY);
-    vestGrad.addColorStop(0, '#FFD633');
-    vestGrad.addColorStop(0.5, '#FFCC00');
-    vestGrad.addColorStop(1, '#D99B00');
+    vestGrad.addColorStop(0, '#FFE052');
+    vestGrad.addColorStop(0.25, '#FFCC00');
+    vestGrad.addColorStop(0.75, '#E6A800');
+    vestGrad.addColorStop(1, '#B88200');
     ctx.fillStyle = vestGrad;
     ctx.strokeStyle = '#0D0C10';
     ctx.lineWidth = 4.5;
@@ -3808,19 +4143,36 @@ export class AgberoGameEngine {
     ctx.fill();
     ctx.stroke();
 
-    // Reflective Silver/White X-Straps on Rider's Back
+    // Subtle fabric crease shadow lines on rider's back
+    ctx.strokeStyle = 'rgba(120, 75, 0, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-8, torsoY + 10);
+    ctx.lineTo(-4, torsoY + 26);
+    ctx.moveTo(8, torsoY + 12);
+    ctx.lineTo(5, torsoY + 25);
+    ctx.stroke();
+
+    // Reflective Silver/White 3M High-Vis X-Straps & Waistband on Rider's Back
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(-16, torsoY + 25, 32, 4);
     ctx.strokeStyle = '#FFFDF7';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(-14, torsoY + 4);
-    ctx.lineTo(12, torsoY + 28);
+    ctx.lineTo(12, torsoY + 26);
     ctx.moveTo(14, torsoY + 4);
-    ctx.lineTo(-12, torsoY + 28);
+    ctx.lineTo(-12, torsoY + 26);
     ctx.stroke();
 
-    // 7. Rider Crash Helmet (Seen from Directly Behind with Center Racing Stripe)
+    // 7. Rider Crash Helmet (3D Spherical Gloss Gradient, Racing Stripe & Aero Vent)
     const helmY = torsoY - 10;
-    ctx.fillStyle = skin.secondaryColor;
+    const helmGrad = ctx.createRadialGradient(-5, helmY - 5, 2, 0, helmY, 16);
+    helmGrad.addColorStop(0, '#FFFFFF');
+    helmGrad.addColorStop(0.25, skin.primaryColor);
+    helmGrad.addColorStop(0.8, skin.secondaryColor);
+    helmGrad.addColorStop(1, '#09080D');
+    ctx.fillStyle = helmGrad;
     ctx.strokeStyle = '#0D0C10';
     ctx.lineWidth = 4.5;
     ctx.beginPath();
@@ -3828,16 +4180,16 @@ export class AgberoGameEngine {
     ctx.fill();
     ctx.stroke();
 
-    // Helmet Racing Stripe & Rear Aero Vent
+    // Helmet Racing Stripe & Rear Carbon Aero Vent
     ctx.fillStyle = skin.accentColor;
     ctx.fillRect(-3.5, helmY - 14, 7, 26);
     ctx.fillStyle = '#0D0C10';
     ctx.fillRect(-7, helmY + 4, 14, 4);
 
-    // Specular highlight on top-left of helmet dome
-    ctx.fillStyle = 'rgba(255, 253, 247, 0.75)';
+    // Clear-coat specular highlight arc on top-left of helmet dome
+    ctx.fillStyle = 'rgba(255, 253, 247, 0.82)';
     ctx.beginPath();
-    ctx.arc(-6, helmY - 6, 3.8, 0, Math.PI * 2);
+    ctx.ellipse(-6, helmY - 6, 4.5, 2.5, -0.5, 0, Math.PI * 2);
     ctx.fill();
 
     // Fluttering Red/Skin-Colored Dispatch Scarf whipping backward in the wind
@@ -3853,17 +4205,41 @@ export class AgberoGameEngine {
     ctx.fill();
     ctx.stroke();
 
-    // 8. 3D Rear Tire, Swingarm, Twin Shock Absorbers & Dual Chrome Exhaust Pipes
-    // Dual Chrome Exhaust Canisters pointing straight back at camera
-    for (const exX of [-17, 17]) {
-      ctx.fillStyle = '#94A3B8';
+    // 8. 3D Rear Tire, Swingarm, Twin Coil Shock Absorbers & Dual Brushed-Chrome Exhaust Pipes
+    // Left & Right Rear Suspension Coil Springs
+    for (const shockX of [-12, 12]) {
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(shockX, 6);
+      ctx.lineTo(shockX, 26);
+      ctx.stroke();
+
+      // Red/Gold suspension coil ribs
+      ctx.strokeStyle = skin.accentColor;
+      ctx.lineWidth = 2;
+      for (let sy = 10; sy <= 22; sy += 4) {
+        ctx.beginPath();
+        ctx.moveTo(shockX - 2.5, sy);
+        ctx.lineTo(shockX + 2.5, sy + 1.5);
+        ctx.stroke();
+      }
+    }
+
+    // Dual Brushed-Chrome Exhaust Canisters pointing straight back at camera
+    for (const exX of [-18, 18]) {
+      const chromeGrad = ctx.createLinearGradient(exX - 5, 14, exX + 5, 14);
+      chromeGrad.addColorStop(0, '#64748B');
+      chromeGrad.addColorStop(0.45, '#F1F5F9');
+      chromeGrad.addColorStop(1, '#334155');
+      ctx.fillStyle = chromeGrad;
       ctx.strokeStyle = '#0D0C10';
       ctx.lineWidth = 3.5;
       this.fillRoundedRect(ctx, exX - 4.5, 14, 9, 24, 4);
       this.strokeRoundedRect(ctx, exX - 4.5, 14, 9, 24, 4);
 
       // Glowing Exhaust Tailpipe Opening facing camera
-      ctx.fillStyle = isBoosting ? '#00F5D4' : '#1E1D26';
+      ctx.fillStyle = isBoosting ? '#00F5D4' : '#FF5500';
       ctx.beginPath();
       ctx.arc(exX, 34, 3.2, 0, Math.PI * 2);
       ctx.fill();
@@ -3879,7 +4255,7 @@ export class AgberoGameEngine {
       flameGrad.addColorStop(1, 'rgba(37, 99, 235, 0)');
       ctx.fillStyle = flameGrad;
 
-      for (const fx of [-17, 17]) {
+      for (const fx of [-18, 18]) {
         ctx.beginPath();
         ctx.moveTo(fx - 7, 34);
         ctx.lineTo(fx, 34 + flameLen);
@@ -3889,21 +4265,27 @@ export class AgberoGameEngine {
       }
     }
 
-    // Fat 3D Rear Motorcycle Tire & Animated Tread Grooves
-    ctx.fillStyle = '#14131A';
+    // Fat 3D Rear Motorcycle Tire with Sidewall Highlight & Chevron Tread Pattern
+    const tireGrad = ctx.createLinearGradient(-11, 12, 11, 12);
+    tireGrad.addColorStop(0, '#0D0C12');
+    tireGrad.addColorStop(0.3, '#23222E');
+    tireGrad.addColorStop(0.7, '#181720');
+    tireGrad.addColorStop(1, '#0A090E');
+    ctx.fillStyle = tireGrad;
     ctx.strokeStyle = '#0D0C10';
     ctx.lineWidth = 4.5;
-    this.fillRoundedRect(ctx, -10, 12, 20, 34, 7);
-    this.strokeRoundedRect(ctx, -10, 12, 20, 34, 7);
+    this.fillRoundedRect(ctx, -11, 12, 22, 35, 8);
+    this.strokeRoundedRect(ctx, -11, 12, 22, 35, 8);
 
-    // Animated spinning rear tire tread lines
-    const treadScroll = (this.roadScrollOffset * 0.5) % 9;
-    ctx.strokeStyle = '#2E2C3B';
-    ctx.lineWidth = 2.5;
-    for (let ty = 15 + treadScroll; ty < 42; ty += 9) {
+    // Animated spinning V-chevron rear tire tread grooves
+    const treadScroll = (this.roadScrollOffset * 0.5) % 8;
+    ctx.strokeStyle = '#38364A';
+    ctx.lineWidth = 2;
+    for (let ty = 15 + treadScroll; ty < 43; ty += 8) {
       ctx.beginPath();
-      ctx.moveTo(-7, ty);
-      ctx.lineTo(7, ty);
+      ctx.moveTo(-8, ty + 2);
+      ctx.lineTo(0, ty - 1);
+      ctx.lineTo(8, ty + 2);
       ctx.stroke();
     }
 
