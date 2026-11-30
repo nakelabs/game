@@ -47,7 +47,12 @@ const INITIAL_HUD: GameHUDData = {
   comboMultiplier: 1,
   hornCharge: 100,
   isWheelie: false,
+  isBraking: false,
   slipstreamProgress: 0,
+  missionTitle: 'Hot Jollof → Yaba',
+  missionDistanceLeft: 750,
+  missionTargetLane: 1,
+  missionReward: 450,
   bossActive: false,
   bossTimeRemaining: 0,
   vipConvoyWarningLane: null,
@@ -281,12 +286,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
         e.preventDefault();
         engine.moveLane(1);
+      } else if ((e.key === 's' || e.key === 'S') && !engine.isGameOver) {
+        e.preventDefault();
+        engine.setWheelie(true);
       } else if (
-        (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') &&
+        (e.key === 'ArrowDown' || e.key === 'b' || e.key === 'B') &&
         !engine.isGameOver
       ) {
         e.preventDefault();
-        engine.setWheelie(true);
+        engine.setBraking(true);
       } else if (
         (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp' || e.key === ' ') &&
         !engine.isGameOver
@@ -306,9 +314,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const handleKeyUp = (e: KeyboardEvent) => {
       const engine = engineRef.current;
       if (!engine) return;
-      if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') {
+      if (e.key === 's' || e.key === 'S') {
         e.preventDefault();
         engine.setWheelie(false);
+      } else if (e.key === 'ArrowDown' || e.key === 'b' || e.key === 'B') {
+        e.preventDefault();
+        engine.setBraking(false);
       }
     };
 
@@ -430,159 +441,284 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         className="absolute inset-0 w-full h-full block pointer-events-none"
       />
 
-      {/* Clean, Single-Line Top HUD Bar (Fades in smoothly during active run) */}
+      {/* GTA 6-Style Peripheral HUD (Clean Open Sky & Road Center, Corner Clusters) */}
       <div
-        className={`absolute inset-x-0 top-0 z-10 p-3 sm:p-4 pointer-events-none flex flex-col items-center gap-2 transition-opacity duration-300 ${
+        className={`absolute inset-0 z-10 pointer-events-none transition-opacity duration-300 ${
           isActive && !isLobby ? 'opacity-100' : 'opacity-0'
         }`}
       >
-        <div className="w-full max-w-2xl flex items-center justify-between bg-[#0D0C10]/85 backdrop-blur-md border border-white/15 rounded-full px-4 py-1.5 sm:px-6 sm:py-2 shadow-lg">
-          {/* Left: Distance & Stage */}
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#FFCC00]" />
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-mono font-black text-sm sm:text-lg text-white">
-                {hud.distanceTraveled.toLocaleString()}m
+        {/* TOP-LEFT: Minimal GTA Active Delivery Order Tracker */}
+        {hud.missionTitle && !hud.isGameOver && (
+          <div className="absolute top-[max(0.85rem,env(safe-area-inset-top))] left-4 sm:top-6 sm:left-7 bg-[#111114]/75 backdrop-blur-md border border-white/12 rounded-xl px-3 py-2 max-w-[205px] sm:max-w-[240px] shadow-lg">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9px] font-semibold uppercase tracking-widest text-white/50">
+                Active Delivery
               </span>
-              <span className="hidden sm:inline text-[10px] font-mono text-white/50 uppercase">
-                • STAGE {hud.stageIndex}
+              <span className="font-mono text-[10px] font-bold text-[#F5C400]">
+                +₦{hud.missionReward}
               </span>
             </div>
+            <div className="text-xs font-semibold text-white truncate mt-0.5">
+              {hud.missionTitle}
+            </div>
+            <div className="flex items-center justify-between mt-1 text-[10px] font-mono">
+              <span className="text-white/60 tabular-nums">
+                {hud.missionDistanceLeft > 0
+                  ? `${hud.missionDistanceLeft}m ahead`
+                  : 'DROP ZONE AHEAD'}
+              </span>
+              {hud.missionDistanceLeft <= 135 && hud.missionTargetLane !== null && (
+                <span className="text-[#F5C400] font-bold animate-pulse">
+                  {hud.missionTargetLane === 0
+                    ? 'LEFT LANE'
+                    : hud.missionTargetLane === 1
+                    ? 'CENTER LANE'
+                    : 'RIGHT LANE'}
+                </span>
+              )}
+            </div>
           </div>
+        )}
 
-          {/* Center: Live Payout (₦) & Combo Tag */}
-          <div className="flex items-center gap-2">
-            <span className="font-mono font-black text-base sm:text-xl text-[#FFCC00]">
-              ₦{hud.cashEarned.toLocaleString()}
-            </span>
+        {/* TOP-RIGHT: Classic GTA Cash Readout, Combo Badge, District Name & Audio Mute */}
+        <div className="absolute top-[max(0.85rem,env(safe-area-inset-top))] right-4 sm:top-6 sm:right-7 flex flex-col items-end gap-1">
+          <div className="flex items-center gap-2.5">
             {hud.comboMultiplier > 1 && (
-              <span className="bg-[#FF2E2E] text-white text-[10px] font-mono font-black px-1.5 py-0.5 rounded">
+              <span className="bg-[#F5C400] text-neutral-950 text-[11px] font-mono font-black px-2 py-0.5 rounded-md shadow">
                 {hud.comboMultiplier}X
               </span>
             )}
-          </div>
 
-          {/* Right: Speed & Mute Button */}
-          <div className="flex items-center gap-2.5">
-            <span className="font-mono font-bold text-xs sm:text-sm text-white/80">
-              {hud.speedKmh} <span className="text-[10px] text-white/50">KM/H</span>
-            </span>
+            <div className="font-mono font-black text-2xl sm:text-3xl tracking-tight text-white tabular-nums drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+              <span className="text-[#F5C400] mr-0.5">₦</span>
+              {hud.cashEarned.toLocaleString()}
+            </div>
 
             <button
               type="button"
               onClick={handleToggleMute}
               title={isMuted ? 'Unmute Sound' : 'Mute Sound'}
-              className="pointer-events-auto p-1.5 rounded-full bg-white/10 hover:bg-[#FFCC00] text-white hover:text-[#0D0C10] transition-colors cursor-pointer"
+              className="pointer-events-auto p-2 rounded-lg bg-[#111114]/70 hover:bg-white/20 backdrop-blur-md border border-white/10 text-white/85 hover:text-white transition-colors cursor-pointer"
             >
               {isMuted ? (
-                <SpeakerSlash weight="bold" className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <SpeakerSlash weight="bold" className="w-4 h-4" />
               ) : (
-                <SpeakerHigh weight="bold" className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <SpeakerHigh weight="bold" className="w-4 h-4" />
               )}
             </button>
           </div>
+
+          <div className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.18em] text-white/75 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+            STAGE {hud.stageIndex} • {hud.stageName}
+          </div>
         </div>
 
-        {/* Contextual Status Pill (Only visible when a Power-Up, Wheelie, or Boss is active) */}
-        <div className="flex items-center justify-center gap-2">
+        {/* TOP-CENTER: Only visible for Boss Alert or brief run-start controls hint */}
+        <div className="absolute inset-x-0 top-[max(0.85rem,env(safe-area-inset-top))] sm:top-6 flex flex-col items-center gap-2">
           {hud.bossActive && (
-            <div className="bg-[#FF2E2E] text-white rounded-full px-3 py-0.5 text-[10px] sm:text-xs font-mono font-black uppercase shadow-md animate-pulse">
+            <div className="bg-[#111114]/85 backdrop-blur-md border border-[#F5C400]/60 text-[#F5C400] rounded-full px-4 py-1 text-[11px] font-mono font-bold uppercase tracking-wider shadow-lg animate-pulse">
               BOSS DANFO • {hud.bossTimeRemaining.toFixed(0)}s
             </div>
           )}
 
-          {hud.boosterTimeRemaining > 0 && (
-            <div className="flex items-center gap-1 bg-[#F5C400] text-neutral-950 rounded-full px-3 py-0.5 text-[10px] sm:text-xs font-mono font-bold uppercase shadow-md">
-              <Flame weight="fill" className="w-3 h-3" />
-              <span>NITRO {hud.boosterTimeRemaining.toFixed(1)}s</span>
-            </div>
-          )}
-
-          {hud.hasShield && (
-            <div className="flex items-center gap-1 bg-white text-neutral-950 rounded-full px-3 py-0.5 text-[10px] sm:text-xs font-mono font-bold uppercase shadow-md">
-              <ShieldCheck weight="fill" className="w-3 h-3" />
-              <span>SHIELD {hud.shieldTimeRemaining.toFixed(0)}s</span>
-            </div>
-          )}
-
-          {hud.magnetTimeRemaining > 0 && (
-            <div className="flex items-center gap-1 bg-[#111114]/90 text-white border border-white/20 rounded-full px-3 py-0.5 text-[10px] sm:text-xs font-mono font-bold uppercase shadow-md">
-              <Magnet weight="duotone" className="w-3 h-3 text-[#F5C400]" />
-              <span>MAGNET {hud.magnetTimeRemaining.toFixed(0)}s</span>
-            </div>
-          )}
-
-          {hud.isWheelie && (
-            <div className="bg-[#FFCC00] text-[#0D0C10] rounded-full px-3 py-0.5 text-[10px] sm:text-xs font-mono font-black uppercase shadow-md">
-              WHEELIE 2X
+          {showControlsHint && !hud.isGameOver && (
+            <div className="bg-[#111114]/70 backdrop-blur-sm text-white/75 text-[11px] px-3.5 py-1 rounded-full border border-white/10 animate-fadeIn">
+              Tap or Swipe Left/Right to Steer • Hold Wheelie for 2X
             </div>
           )}
         </div>
-      </div>
 
-      {/* Brief Auto-Fading Controls Toast at Run Start */}
-      {isActive && !isLobby && showControlsHint && !hud.isGameOver && (
-        <div className="absolute inset-x-0 top-20 z-10 flex justify-center pointer-events-none animate-fadeIn">
-          <div className="bg-[#0D0C10]/75 backdrop-blur-sm text-white/80 text-[11px] font-mono px-3.5 py-1 rounded-full border border-white/10">
-            Tap or Swipe Left/Right to Steer • Hold Wheelie for 2X
+        {/* BOTTOM-LEFT: GTA-Style Route Progress Radar Block + Active Power-Up Bars + Wheelie */}
+        {!hud.isGameOver && (
+          <div className="absolute left-4 sm:left-7 bottom-[max(1rem,env(safe-area-inset-bottom))] sm:bottom-7 flex flex-col items-start gap-2">
+            {/* Compact Wheelie & Brake Hold Controls */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  engineRef.current?.setWheelie(true);
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  engineRef.current?.setWheelie(false);
+                }}
+                onPointerLeave={() => engineRef.current?.setWheelie(false)}
+                onPointerCancel={() => engineRef.current?.setWheelie(false)}
+                className={`pointer-events-auto px-3 py-2 rounded-xl font-semibold text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer border ${
+                  hud.isWheelie
+                    ? 'bg-[#F5C400] text-neutral-950 border-[#F5C400] scale-95'
+                    : 'bg-[#111114]/75 hover:bg-[#111114]/90 text-white/90 border-white/15 backdrop-blur-md'
+                }`}
+              >
+                <Flame
+                  weight="fill"
+                  className={`w-3.5 h-3.5 ${hud.isWheelie ? 'text-neutral-950' : 'text-[#F5C400]'}`}
+                />
+                <span>2X</span>
+              </button>
+
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  engineRef.current?.setBraking(true);
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  engineRef.current?.setBraking(false);
+                }}
+                onPointerLeave={() => engineRef.current?.setBraking(false)}
+                onPointerCancel={() => engineRef.current?.setBraking(false)}
+                className={`pointer-events-auto px-3 py-2 rounded-xl font-semibold text-xs uppercase tracking-wider transition-all cursor-pointer border ${
+                  hud.isBraking
+                    ? 'bg-white text-neutral-950 border-white scale-95'
+                    : 'bg-[#111114]/75 hover:bg-[#111114]/90 text-white/80 border-white/15 backdrop-blur-md'
+                }`}
+              >
+                Brake
+              </button>
+            </div>
+
+            {/* GTA Mini-Route & Armor/Power-Up Bar Stack */}
+            <div className="w-[158px] sm:w-[196px] bg-[#111114]/78 backdrop-blur-md border border-white/12 rounded-xl p-2.5 shadow-xl">
+              <div className="flex items-baseline justify-between">
+                <span className="font-mono font-bold text-sm sm:text-base text-white tabular-nums">
+                  {hud.distanceTraveled.toLocaleString()}m
+                </span>
+                <span className="font-mono text-[10px] text-white/50 tabular-nums">
+                  {hud.distanceRemaining.toLocaleString()}m left
+                </span>
+              </div>
+
+              {/* Stage Route Progress Strip */}
+              <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden mt-1.5">
+                <div
+                  className="h-full bg-[#F5C400] rounded-full transition-all duration-150"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.max(4, ((2500 - hud.distanceRemaining) / 2500) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+
+              {/* Thin GTA-Style Active Power-Up Bars (Shield / Nitro / Magnet) */}
+              {(hud.hasShield || hud.boosterTimeRemaining > 0 || hud.magnetTimeRemaining > 0) && (
+                <div className="flex flex-col gap-1.5 mt-2 pt-2 border-t border-white/10">
+                  {hud.hasShield && (
+                    <div className="flex items-center gap-1.5">
+                      <ShieldCheck weight="fill" className="w-3 h-3 text-white shrink-0" />
+                      <div className="flex-1 h-1 bg-white/15 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-white rounded-full"
+                          style={{ width: `${Math.min(100, (hud.shieldTimeRemaining / 14) * 100)}%` }}
+                        />
+                      </div>
+                      <span className="font-mono text-[9px] text-white/75 w-6 text-right">
+                        {hud.shieldTimeRemaining.toFixed(0)}s
+                      </span>
+                    </div>
+                  )}
+
+                  {hud.boosterTimeRemaining > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <Flame weight="fill" className="w-3 h-3 text-[#F5C400] shrink-0" />
+                      <div className="flex-1 h-1 bg-white/15 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-[#F5C400] rounded-full"
+                          style={{ width: `${Math.min(100, (hud.boosterTimeRemaining / 6) * 100)}%` }}
+                        />
+                      </div>
+                      <span className="font-mono text-[9px] text-[#F5C400] w-6 text-right">
+                        {hud.boosterTimeRemaining.toFixed(1)}s
+                      </span>
+                    </div>
+                  )}
+
+                  {hud.magnetTimeRemaining > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <Magnet weight="duotone" className="w-3 h-3 text-white/80 shrink-0" />
+                      <div className="flex-1 h-1 bg-white/15 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-white/80 rounded-full"
+                          style={{ width: `${Math.min(100, (hud.magnetTimeRemaining / 12) * 100)}%` }}
+                        />
+                      </div>
+                      <span className="font-mono text-[9px] text-white/75 w-6 text-right">
+                        {hud.magnetTimeRemaining.toFixed(0)}s
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Minimalist Bottom Action Pills: Wheelie 2X (Left) & Horn Blast (Right) */}
-      {!hud.isGameOver && !isLobby && (
-        <div
-          className={`absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] sm:bottom-6 z-10 px-4 sm:px-8 flex items-center justify-between pointer-events-none max-w-2xl mx-auto transition-opacity duration-300 ${
-            isActive ? 'opacity-100' : 'opacity-0'
-          }`}
-        >
-          {/* Hold for 2X Wheelie Pill */}
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              engineRef.current?.setWheelie(true);
-            }}
-            onPointerUp={(e) => {
-              e.stopPropagation();
-              engineRef.current?.setWheelie(false);
-            }}
-            onPointerLeave={() => engineRef.current?.setWheelie(false)}
-            onPointerCancel={() => engineRef.current?.setWheelie(false)}
-            className={`pointer-events-auto px-4 py-2.5 rounded-full font-mono font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-lg transition-all cursor-pointer border ${
-              hud.isWheelie
-                ? 'bg-[#FFCC00] text-[#0D0C10] border-[#0D0C10] scale-95'
-                : 'bg-[#0D0C10]/80 hover:bg-[#0D0C10] text-white/90 border-white/20 backdrop-blur-md'
-            }`}
-          >
-            <Flame weight="fill" className={`w-3.5 h-3.5 ${hud.isWheelie ? 'text-neutral-950' : 'text-[#F5C400]'}`} />
-            <span>2X WHEELIE</span>
-          </button>
+        {/* BOTTOM-RIGHT: GTA 6 Digital Speedometer + Segmented RPM Bar + Horn Blast */}
+        {!hud.isGameOver && (
+          <div className="absolute right-4 sm:right-7 bottom-[max(1rem,env(safe-area-inset-bottom))] sm:bottom-7 flex flex-col items-end gap-2">
+            {/* Horn Blast Button */}
+            <button
+              type="button"
+              onClick={handleHornClick}
+              disabled={hud.hornCharge < 100}
+              className={`pointer-events-auto relative overflow-hidden px-3.5 py-2 rounded-xl font-semibold text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer border ${
+                hud.hornCharge >= 100
+                  ? 'bg-[#F5C400] hover:bg-[#FFD01A] text-neutral-950 border-[#F5C400]'
+                  : 'bg-[#111114]/75 text-white/45 border-white/10 backdrop-blur-md cursor-not-allowed'
+              }`}
+            >
+              {hud.hornCharge < 100 && (
+                <div
+                  className="absolute inset-y-0 left-0 bg-white/15 transition-all"
+                  style={{ width: `${hud.hornCharge}%` }}
+                />
+              )}
+              <Megaphone weight="bold" className="w-3.5 h-3.5 relative z-10" />
+              <span className="relative z-10">
+                {hud.hornCharge >= 100 ? 'Horn' : `${hud.hornCharge}%`}
+              </span>
+            </button>
 
-          {/* Horn Blast Pill */}
-          <button
-            type="button"
-            onClick={handleHornClick}
-            disabled={hud.hornCharge < 100}
-            className={`pointer-events-auto relative overflow-hidden px-4 py-2.5 rounded-full font-mono font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-lg transition-all cursor-pointer border ${
-              hud.hornCharge >= 100
-                ? 'bg-[#FFCC00] hover:bg-[#FFD633] text-[#0D0C10] border-[#0D0C10]'
-                : 'bg-[#0D0C10]/70 text-white/40 border-white/10 backdrop-blur-md cursor-not-allowed'
-            }`}
-          >
-            {hud.hornCharge < 100 && (
-              <div
-                className="absolute inset-y-0 left-0 bg-[#FFCC00]/20 transition-all"
-                style={{ width: `${hud.hornCharge}%` }}
-              />
-            )}
-            <Megaphone weight="bold" className="w-3.5 h-3.5 relative z-10" />
-            <span className="relative z-10">
-              {hud.hornCharge >= 100 ? 'HORN READY' : `${hud.hornCharge}%`}
-            </span>
-          </button>
-        </div>
-      )}
+            {/* GTA 6 Digital Speedometer & 12-Segment RPM Velocity Strip */}
+            <div className="flex flex-col items-end bg-[#111114]/72 backdrop-blur-md border border-white/12 rounded-xl px-3.5 py-2 shadow-xl min-w-[124px] sm:min-w-[148px]">
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-mono font-black italic text-3xl sm:text-4xl leading-none text-white tabular-nums tracking-tighter">
+                  {hud.speedKmh}
+                </span>
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-white/50">
+                  KM/H
+                </span>
+              </div>
+
+              {/* 12-Segment Velocity / RPM Bar */}
+              <div className="w-full flex items-center gap-[3px] mt-2">
+                {Array.from({ length: 12 }).map((_, idx) => {
+                  const speedRatio = Math.min(1, Math.max(0, (hud.speedKmh - 65) / 110));
+                  const litCount = Math.max(1, Math.round(speedRatio * 12));
+                  const isLit = idx < litCount;
+                  const isHighRpm = idx >= 9 || hud.boosterTimeRemaining > 0;
+                  return (
+                    <div
+                      key={idx}
+                      className={`h-1.5 flex-1 rounded-[2px] transition-colors ${
+                        isLit
+                          ? isHighRpm
+                            ? 'bg-[#F5C400]'
+                            : 'bg-white'
+                          : 'bg-white/12'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Minimalist, Modern Post-Run Card (3-color palette: Matte Charcoal, White, Gold) */}
       {showFailureModal && !isLoadoutOpen && (

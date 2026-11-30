@@ -8,6 +8,7 @@ import {
   LandmarkGate,
   VipConvoyState,
   BossDanfoState,
+  DeliveryMissionState,
   SpeechBubble,
   LaneIndex,
   PlayerState,
@@ -66,6 +67,14 @@ const BOSS_TAUNTS = [
   'TAKE CRATE! NO PASS ME!',
   '3RD MAINLAND NA MY OFFICE!',
   'YOU THINK SAY YOUR OKADA FAST?!',
+];
+
+const DELIVERY_CONTRACTS = [
+  { title: 'Hot Jollof → Yaba', destination: 'YABA DROP-OFF', reward: 450 },
+  { title: 'Express Parcel → Obalende', destination: 'OBALENDE PARK', reward: 550 },
+  { title: 'Phone Order → Computer Village', destination: 'IKEJA HUB', reward: 650 },
+  { title: 'Suya Pack → Surulere', destination: 'SURULERE DROP', reward: 500 },
+  { title: 'VIP Docs → Victoria Island', destination: 'VI TOWER', reward: 800 },
 ];
 
 const STAGES = [
@@ -557,6 +566,24 @@ export class AgberoGameEngine {
   private nextSpeechId = 1;
   private pidginBubbleCooldown = 4.5;
 
+  // Input Buffering & Smooth Brake Control
+  private bufferedLaneDir: -1 | 0 | 1 = 0;
+  private bufferedLaneTimer = 0;
+  private brakeSpeedFactor = 1.0;
+
+  // Live Delivery Drop-Off Mission System
+  public mission: DeliveryMissionState = {
+    active: true,
+    title: DELIVERY_CONTRACTS[0].title,
+    destination: DELIVERY_CONTRACTS[0].destination,
+    targetLane: 1,
+    targetDistanceM: 750,
+    rewardNaira: DELIVERY_CONTRACTS[0].reward,
+    dropZoneY: null,
+    completed: false,
+  };
+  private missionCount = 0;
+
   public roadScrollOffset = 0;
   public barrierScrollOffset = 0;
   public asphaltGrainOffset = 0;
@@ -705,6 +732,7 @@ export class AgberoGameEngine {
       bobPhase: 0,
       wobbleTimer: 0,
       isWheelie: false,
+      isBraking: false,
       wheelieTime: 0,
       slipstreamProgress: 0,
       slipstreamBoostTimer: 0,
@@ -800,6 +828,11 @@ export class AgberoGameEngine {
     this.nextVipConvoyMilestone = 1350;
     this.nextBossMilestone = 2200;
     this.pidginBubbleCooldown = 4.5;
+    this.bufferedLaneDir = 0;
+    this.bufferedLaneTimer = 0;
+    this.brakeSpeedFactor = 1.0;
+    this.missionCount = 0;
+    this.mission = this.createNextMission(750);
     this.roadScrollOffset = 0;
     this.barrierScrollOffset = 0;
     this.asphaltGrainOffset = 0;
@@ -898,8 +931,35 @@ export class AgberoGameEngine {
     return true;
   }
 
+  private createNextMission(targetDistanceM: number): DeliveryMissionState {
+    const spec = DELIVERY_CONTRACTS[this.missionCount % DELIVERY_CONTRACTS.length];
+    this.missionCount += 1;
+    const lane = Math.floor(Math.random() * 3) as LaneIndex;
+    return {
+      active: true,
+      title: spec.title,
+      destination: spec.destination,
+      targetLane: lane,
+      targetDistanceM,
+      rewardNaira: spec.reward + Math.min(400, (this.stageIndex - 1) * 120),
+      dropZoneY: null,
+      completed: false,
+    };
+  }
+
   public moveLane(direction: -1 | 1) {
     if (this.isGameOver) return;
+    // Input buffering: if still mid-swerve (>42% of a lane away), queue this tap so rapid double-swipes never drop!
+    const distFromTarget = Math.abs(this.player.targetX - this.player.x);
+    if (distFromTarget > LANE_WIDTH * 0.42) {
+      this.bufferedLaneDir = direction;
+      this.bufferedLaneTimer = 0.28;
+      return;
+    }
+    this.executeLaneMove(direction);
+  }
+
+  private executeLaneMove(direction: -1 | 1) {
     const nextLane = Math.max(0, Math.min(2, this.player.currentLane + direction)) as LaneIndex;
     if (nextLane !== this.player.currentLane) {
       // If Slipstream Draft Meter was full (100%) when swerving out from behind a bus, trigger SLIPSTREAM SLINGSHOT!
@@ -921,6 +981,17 @@ export class AgberoGameEngine {
       this.player.currentLane = nextLane;
       this.player.targetX = LANE_CENTERS[nextLane];
       soundFX.playSwerve();
+    }
+  }
+
+  public setBraking(active: boolean) {
+    if (this.isGameOver) {
+      this.player.isBraking = false;
+      return;
+    }
+    this.player.isBraking = active;
+    if (active && this.player.isWheelie) {
+      this.player.isWheelie = false;
     }
   }
 
@@ -1118,9 +1189,15 @@ export class AgberoGameEngine {
       this.elapsedTime += safeDt;
     }
 
+    const activeBikeSpec = BIKE_SKINS[this.saveData.selectedSkin] || BIKE_SKINS.RED_BOXER;
+    const effectiveMaxSpeed = this.maxScrollSpeed * activeBikeSpec.speedMult;
     const targetBaseSpeed =
-      this.baseScrollSpeed + (this.maxScrollSpeed - this.baseScrollSpeed) * difficultyProgress;
-    this.currentScrollSpeed = targetBaseSpeed * boostMultiplier;
+      this.baseScrollSpeed + (effectiveMaxSpeed - this.baseScrollSpeed) * difficultyProgress;
+    // Smooth Brake / Slow-Down factor (0.62x while holding Brake so player can time tight traffic gaps!)
+    const targetBrake =
+      isActive && this.player.isBraking && this.boosterTimeRemaining <= 0 ? 0.62 : 1.0;
+    this.brakeSpeedFactor += (targetBrake - this.brakeSpeedFactor) * Math.min(1, 10 * safeDt);
+    this.currentScrollSpeed = targetBaseSpeed * boostMultiplier * this.brakeSpeedFactor;
     this.currentWaveSpacing = 780 - difficultyProgress * 220;
 
     const frameScroll = this.currentScrollSpeed * safeDt;
@@ -1155,11 +1232,12 @@ export class AgberoGameEngine {
     if (isActive) {
       const metersDelta = frameScroll * 0.055;
       this.distanceTraveled += metersDelta;
-      // Realistic Lagos courier meter rate (~₦0.35 per meter, 1.5x when boosting, 2x during wheelie)
+      // Realistic Lagos courier meter rate scaled by equipped bike payout tier!
       this.cashEarned +=
         metersDelta *
         (isBoosting ? 0.55 : 0.35) *
-        wheelieMultiplier;
+        wheelieMultiplier *
+        activeBikeSpec.payoutMult;
 
       // Update continuous 2-stroke Okada engine RPM pitch & 122 BPM Afrobeats percussion groove
       const liveSpeedKmh = Math.round(
@@ -1205,7 +1283,8 @@ export class AgberoGameEngine {
     // Zero frame-1 tilt snapping — smoothly rolls into the turn, carves across the lane, and plants cleanly!
     const prevX = this.player.x;
     const dx = this.player.targetX - this.player.x;
-    const omega = isBoosting ? 24.5 : this.player.isWheelie ? 16.0 : 21.0;
+    const baseOmega = isBoosting ? 24.5 : this.player.isWheelie ? 16.0 : 21.0;
+    const omega = baseOmega * activeBikeSpec.handlingMult;
     const expTerm = Math.exp(-omega * safeDt);
     const errX = this.player.x - this.player.targetX;
     const tempVel = (this.player.vx + omega * errX) * safeDt;
@@ -1214,6 +1293,72 @@ export class AgberoGameEngine {
     if (Math.abs(this.player.targetX - this.player.x) < 0.15 && Math.abs(this.player.vx) < 2) {
       this.player.x = this.player.targetX;
       this.player.vx = 0;
+    }
+
+    // Consume buffered double-tap / rapid swipe lane input as soon as bike nears current target lane
+    if (this.bufferedLaneTimer > 0) {
+      this.bufferedLaneTimer = Math.max(0, this.bufferedLaneTimer - safeDt);
+      if (this.bufferedLaneTimer === 0) {
+        this.bufferedLaneDir = 0;
+      } else if (
+        this.bufferedLaneDir !== 0 &&
+        Math.abs(this.player.targetX - this.player.x) <= LANE_WIDTH * 0.42
+      ) {
+        const queuedDir = this.bufferedLaneDir;
+        this.bufferedLaneDir = 0;
+        this.bufferedLaneTimer = 0;
+        this.executeLaneMove(queuedDir);
+      }
+    }
+
+    // Live Delivery Drop-Off Mission Progression & Physical Drop-Off Zone Check
+    if (isActive && this.mission.active) {
+      if (
+        this.mission.dropZoneY === null &&
+        this.distanceTraveled >= this.mission.targetDistanceM - 85
+      ) {
+        // Spawn glowing 3D Drop-Off Zone far ahead on the horizon in mission.targetLane
+        this.mission.dropZoneY = -1420;
+        // Clear any obstacle right on top of the Drop-Off Zone so the player can always hit it cleanly
+        this.obstacles = this.obstacles.filter(
+          (o) => !(o.lane === this.mission.targetLane && o.y < -1050)
+        );
+      } else if (this.mission.dropZoneY !== null) {
+        this.mission.dropZoneY += frameScroll;
+        const zoneX = LANE_CENTERS[this.mission.targetLane];
+        if (
+          !this.mission.completed &&
+          Math.abs(this.player.x - zoneX) < LANE_WIDTH * 0.48 &&
+          Math.abs(this.player.y - this.mission.dropZoneY) < 95
+        ) {
+          this.mission.completed = true;
+          this.cashEarned += this.mission.rewardNaira;
+          this.player.slipstreamBoostTimer = Math.max(this.player.slipstreamBoostTimer, 1.15);
+          soundFX.playCheckpointFanfare();
+          this.callouts.push({
+            id: this.nextCalloutId++,
+            text: `DELIVERED! ${this.mission.destination} +₦${this.mission.rewardNaira}`,
+            x: this.player.x,
+            y: this.player.y - 92,
+            color: '#F5C400',
+            life: 1.55,
+          });
+          this.mission = this.createNextMission(Math.round(this.distanceTraveled) + 880);
+          this.syncHUD(true);
+        } else if (this.mission.dropZoneY > LOGICAL_HEIGHT + 340) {
+          // Missed drop-off — queue the next Lagos delivery order
+          this.callouts.push({
+            id: this.nextCalloutId++,
+            text: `MISSED ${this.mission.destination} — NEXT ORDER!`,
+            x: ROAD_CENTER_X,
+            y: this.player.y - 88,
+            color: '#94A3B8',
+            life: 1.2,
+          });
+          this.mission = this.createNextMission(Math.round(this.distanceTraveled) + 820);
+          this.syncHUD(true);
+        }
+      }
     }
 
     const wobbleAngle =
@@ -2262,12 +2407,12 @@ export class AgberoGameEngine {
   private pickObstacleType(difficulty: number, slotIndex: number): ObstacleType {
     const r = Math.random();
     if (slotIndex === 1 && r > 0.72) {
-      return 'DANFO';
+      return r > 0.86 ? 'TAXI' : 'DANFO';
     }
-    const danfoThreshold = 0.46 + difficulty * 0.08;
-    const kekeThreshold = 0.82 - difficulty * 0.06;
-    if (r < danfoThreshold) return 'DANFO';
-    if (r < kekeThreshold) return 'KEKE';
+    if (r < 0.34 + difficulty * 0.04) return 'DANFO';
+    if (r < 0.52) return 'BRT';
+    if (r < 0.72) return 'TAXI';
+    if (r < 0.88 - difficulty * 0.04) return 'KEKE';
     return 'BARRICADE';
   }
 
@@ -2288,6 +2433,20 @@ export class AgberoGameEngine {
           height: 186,
           speedMultiplier: 0.6 + difficulty * 0.08 + variance,
           label: DANFO_SLOGANS[Math.floor(Math.random() * DANFO_SLOGANS.length)],
+        };
+      case 'BRT':
+        return {
+          width: 108,
+          height: 245,
+          speedMultiplier: 0.55 + difficulty * 0.06 + variance * 0.5,
+          label: 'LAGOS BRT',
+        };
+      case 'TAXI':
+        return {
+          width: 92,
+          height: 152,
+          speedMultiplier: 0.67 + difficulty * 0.08 + variance,
+          label: 'LAGOS CAB',
         };
       case 'KEKE':
         return {
@@ -2361,7 +2520,14 @@ export class AgberoGameEngine {
       comboMultiplier: this.comboMultiplier,
       hornCharge: Math.round(this.hornCharge),
       isWheelie: this.player.isWheelie,
+      isBraking: this.player.isBraking,
       slipstreamProgress: Math.round(this.player.slipstreamProgress),
+      missionTitle: this.mission.active ? this.mission.title : null,
+      missionDistanceLeft: this.mission.active
+        ? Math.max(0, Math.round(this.mission.targetDistanceM - this.distanceTraveled))
+        : 0,
+      missionTargetLane: this.mission.active ? this.mission.targetLane : null,
+      missionReward: this.mission.rewardNaira,
       bossActive: this.bossDanfo.active && this.bossDanfo.timeRemaining > 0,
       bossTimeRemaining: Number(this.bossDanfo.timeRemaining.toFixed(1)),
       vipConvoyWarningLane:

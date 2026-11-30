@@ -2,7 +2,7 @@ export type AppPhase = 'START' | 'VIDEO' | 'PLAYING';
 
 export type LaneIndex = 0 | 1 | 2; // 0: Left, 1: Center, 2: Right
 
-export type ObstacleType = 'DANFO' | 'KEKE' | 'BARRICADE';
+export type ObstacleType = 'DANFO' | 'KEKE' | 'BARRICADE' | 'BRT' | 'TAXI';
 
 export type PowerUpType = 'BOOSTER' | 'SHIELD' | 'MAGNET';
 
@@ -10,7 +10,14 @@ export type CollectibleType = 'NAIRA' | 'PARCEL';
 
 export type RoadHazardType = 'POTHOLE' | 'PUDDLE';
 
-export type BikeSkinId = 'RED_BOXER' | 'GOLD_AGBERO' | 'CYBER_LAGOS';
+export type BikeSkinId =
+  | 'RED_BOXER'
+  | 'LAGOS_GREEN'
+  | 'OBALENDE_BLUE'
+  | 'GOLD_AGBERO'
+  | 'STEALTH_BLACK'
+  | 'CYBER_LAGOS'
+  | 'VI_ROYAL';
 
 export interface BikeSkinSpec {
   id: BikeSkinId;
@@ -21,6 +28,12 @@ export interface BikeSkinSpec {
   secondaryColor: string;
   accentColor: string;
   beamColor: string;
+  handlingStat: number; // 0-100 display
+  speedStat: number;    // 0-100 display
+  payoutStat: number;   // 0-100 display
+  handlingMult: number; // Real gameplay swerve agility multiplier
+  speedMult: number;    // Real gameplay top-speed multiplier
+  payoutMult: number;   // Real gameplay Naira earnings multiplier
 }
 
 export interface PlayerSaveData {
@@ -154,6 +167,17 @@ export interface ExhaustParticle {
   color: string;
 }
 
+export interface DeliveryMissionState {
+  active: boolean;
+  title: string;
+  destination: string;
+  targetLane: LaneIndex;
+  targetDistanceM: number;
+  rewardNaira: number;
+  dropZoneY: number | null;
+  completed: boolean;
+}
+
 export interface PlayerState {
   currentLane: LaneIndex;
   x: number;
@@ -166,13 +190,14 @@ export interface PlayerState {
   bobPhase: number;
   wobbleTimer: number; // Pothole steering wobble effect
   isWheelie: boolean; // High-risk / high-reward 2X cash & pothole-hop stunt
+  isBraking: boolean; // Smooth speed control to time tight traffic gaps
   wheelieTime: number;
   slipstreamProgress: number; // 0 to 100 tailgating draft meter
   slipstreamBoostTimer: number;
 }
 
 export interface GameHUDData {
-  stageIndex: number; // 1: 3rd Mainland, 2: Eko Bridge, 3: Lekki-Ikoyi Link
+  stageIndex: number; // 1: Ojuelegba Mainland, 2: Obalende Lagoon, 3: Victoria Island Night
   stageName: string;
   distanceRemaining: number; // meters to next checkpoint
   distanceTraveled: number; // total meters traveled
@@ -185,7 +210,12 @@ export interface GameHUDData {
   comboMultiplier: number;
   hornCharge: number; // 0 to 100
   isWheelie: boolean;
+  isBraking: boolean;
   slipstreamProgress: number; // 0 to 100
+  missionTitle: string | null;
+  missionDistanceLeft: number;
+  missionTargetLane: LaneIndex | null;
+  missionReward: number;
   bossActive: boolean;
   bossTimeRemaining: number;
   vipConvoyWarningLane: LaneIndex | null;

@@ -119,9 +119,12 @@ export class AgberoRenderer3D {
   private horizonGroup: THREE.Group;
   private warningBeacons: THREE.MeshBasicMaterial[] = [];
 
-  // Player 3D Motorcycle & Rider
+  // Player 3D Motorcycle & Animated Rider
   private playerGroup: THREE.Group;
   private bikeBodyGroup: THREE.Group;
+  private riderUpperBody!: THREE.Group;
+  private bikeTailLightMat!: THREE.MeshBasicMaterial;
+  private bikeBrakeLight!: THREE.PointLight;
   private rearWheelMesh!: THREE.Mesh;
   private frontWheelMesh!: THREE.Mesh;
   private flameLeftMesh!: THREE.Mesh;
@@ -134,6 +137,21 @@ export class AgberoRenderer3D {
   private skinPrimaryMat: THREE.MeshStandardMaterial;
   private skinSecondaryMat: THREE.MeshStandardMaterial;
   private skinAccentMat: THREE.MeshStandardMaterial;
+
+  // Overhead Lagos Pedestrian Footbridge & 3D Delivery Drop-Off Zone
+  private footbridgeGroup!: THREE.Group;
+  private footbridgeWalkers: Array<{
+    mesh: THREE.Group;
+    leftLeg: THREE.Object3D;
+    rightLeg: THREE.Object3D;
+    leftArm: THREE.Object3D;
+    rightArm: THREE.Object3D;
+    dir: -1 | 1;
+    speed: number;
+    phase: number;
+  }> = [];
+  private dropZoneGroup!: THREE.Group;
+  private dropZoneMat!: THREE.MeshBasicMaterial;
 
   // Entity Pools (Zero GC stutter at 60fps!)
   private obstaclePool: PooledObstacleMesh[] = [];
@@ -267,15 +285,28 @@ export class AgberoRenderer3D {
       }
     });
 
+    // Photorealistic Okada & Rider sprite with 7 dynamically re-tinted bike finishes!
     loader.load('./assets/bike_rider_rear.jpg', (tex) => {
-      const redTex = this.keyOutMagentaBackground(tex.image, false, 'RED_BOXER');
-      const goldTex = this.keyOutMagentaBackground(tex.image, false, 'GOLD_AGBERO');
-      const cyberTex = this.keyOutMagentaBackground(tex.image, false, 'CYBER_LAGOS');
-      if (redTex) {
-        this.bikePhotoSkins.RED_BOXER = redTex;
-        if (goldTex) this.bikePhotoSkins.GOLD_AGBERO = goldTex;
-        if (cyberTex) this.bikePhotoSkins.CYBER_LAGOS = cyberTex;
-        this.bikePhotoTex = this.bikePhotoSkins[this.currentSkinId || 'RED_BOXER'] || redTex;
+      const allSkins: BikeSkinId[] = [
+        'RED_BOXER',
+        'LAGOS_GREEN',
+        'OBALENDE_BLUE',
+        'GOLD_AGBERO',
+        'STEALTH_BLACK',
+        'CYBER_LAGOS',
+        'VI_ROYAL',
+      ];
+      for (const skinId of allSkins) {
+        const variantTex = this.keyOutMagentaBackground(tex.image, false, skinId);
+        if (variantTex) {
+          this.bikePhotoSkins[skinId] = variantTex;
+        }
+      }
+      const initialTex =
+        this.bikePhotoSkins[this.currentSkinId || 'RED_BOXER'] ||
+        this.bikePhotoSkins.RED_BOXER;
+      if (initialTex) {
+        this.bikePhotoTex = initialTex;
         if (this.bikePhotoCardMesh) {
           const mat = this.bikePhotoCardMesh.material as THREE.MeshStandardMaterial;
           mat.map = this.bikePhotoTex;
@@ -525,12 +556,27 @@ export class AgberoRenderer3D {
     this.rainLines.visible = false;
     this.scene.add(this.rainLines);
 
-    // 10. Pre-Warm 3D Obstacle & Pickup Pools + Compile GPU Shaders Upfront (Zero mid-run frame drops!)
+    // 10. Overhead Lagos Pedestrian Footbridge (with walking commuters) & 3D Delivery Drop-Off Zone
+    this.initFootbridgeAndDropZone();
+
+    // 11. Pre-Warm 3D Obstacle & Pickup Pools + Compile GPU Shaders Upfront (Zero mid-run frame drops!)
     this.prewarmPools();
   }
 
   private prewarmPools() {
-    const prewarmTypes: ObstacleType[] = ['DANFO', 'DANFO', 'DANFO', 'DANFO', 'KEKE', 'KEKE', 'KEKE', 'BARRICADE', 'BARRICADE'];
+    const prewarmTypes: ObstacleType[] = [
+      'DANFO',
+      'DANFO',
+      'DANFO',
+      'BRT',
+      'BRT',
+      'TAXI',
+      'TAXI',
+      'KEKE',
+      'KEKE',
+      'BARRICADE',
+      'BARRICADE',
+    ];
     for (const t of prewarmTypes) {
       const item = this.acquireObstacleMesh(t);
       item.inUse = false;
@@ -665,9 +711,10 @@ export class AgberoRenderer3D {
     // 6. Sync All 3D Traffic Vehicles (Danfo Buses, Keke Napeps, LASG Barricades)
     this.syncObstacles3D(engine);
 
-    // 7. Sync Collectibles, Power-Ups, Road Hazards, Overhead Toll Gantries, VIP Convoy & Boss Danfo
+    // 7. Sync Collectibles, Power-Ups, Road Hazards, Overhead Toll Gantries, Footbridge, Drop-Off Zone, VIP & Boss
     this.syncCollectiblesAndPowerUps3D(engine);
     this.syncHazardsAndGantries3D(engine);
+    this.syncFootbridgeAndDropZone(engine, safeDt, isLobbyShowcase);
     this.syncBossAndVip3D(engine);
     this.syncParticlesAndRain3D(engine);
 
@@ -1077,14 +1124,29 @@ export class AgberoRenderer3D {
     const engineVib = Math.sin(engine.player.bobPhase * 0.5) * (isLobbyShowcase ? 0.004 : 0.008);
     this.playerGroup.position.set(pWorld.x, pWorld.y + engineVib, 0);
 
-    // Smooth Tire-Contact Motorcycle Lean & Subtle Nose Yaw (never skews the photorealistic bike!)
-    this.bikeBodyGroup.rotation.z = isLobbyShowcase ? 0 : -engine.player.tiltAngle * 0.82;
+    // Smooth Motorcycle Carve Lean & Subtle Yaw (keeps photorealistic bike sharp with zero cardboard skew!)
+    this.bikeBodyGroup.rotation.z = isLobbyShowcase ? 0 : -engine.player.tiltAngle * 0.85;
     this.bikeBodyGroup.rotation.y = isLobbyShowcase
-      ? Math.sin(this.lobbyOrbitAngle) * 0.14
+      ? Math.sin(this.lobbyOrbitAngle) * 0.12
       : -engine.player.tiltAngle * 0.07;
-    const targetPitch = !isLobbyShowcase && engine.player.isWheelie ? 0.42 : 0;
+    if (this.riderUpperBody) {
+      this.riderUpperBody.rotation.z = isLobbyShowcase ? 0 : -engine.player.tiltAngle * 0.35;
+      this.riderUpperBody.rotation.x = !isLobbyShowcase && engine.player.isBraking ? 0.12 : -0.26;
+    }
+    const targetPitch = !isLobbyShowcase && engine.player.isWheelie
+      ? 0.42
+      : !isLobbyShowcase && engine.player.isBraking
+      ? -0.05
+      : 0;
     const pitchLerp = 1 - Math.exp(-14 * safeDt);
     this.bikeBodyGroup.rotation.x += (targetPitch - this.bikeBodyGroup.rotation.x) * pitchLerp;
+
+    // Brighten LED Brake Tail-Light when Braking
+    if (this.bikeTailLightMat && this.bikeBrakeLight) {
+      const braking = !isLobbyShowcase && engine.player.isBraking;
+      this.bikeTailLightMat.color.set(braking ? '#FF1A1A' : '#B91C1C');
+      this.bikeBrakeLight.intensity = braking ? 5.5 : 1.1;
+    }
 
     // Spin 3D rubber tires cleanly
     const wheelAngle = -(engine.roadScrollOffset * 0.08);
@@ -1092,8 +1154,8 @@ export class AgberoRenderer3D {
     this.frontWheelMesh.rotation.x = wheelAngle;
 
     // Fluttering neck scarf
-    this.scarfMesh.rotation.y = Math.sin(engine.elapsedTime * 18) * 0.35;
-    this.scarfMesh.rotation.x = 0.25 + Math.cos(engine.elapsedTime * 15) * 0.15;
+    this.scarfMesh.rotation.y = Math.sin(this.animClock * 18) * 0.35;
+    this.scarfMesh.rotation.x = 0.25 + Math.cos(this.animClock * 15) * 0.15;
 
     // Twin Nitro Exhaust Hyper-Flames (hidden in Lobby showcase so bike silhouette stays clean)
     this.flameLeftMesh.visible = !isLobbyShowcase && isBoosting;
@@ -1505,42 +1567,62 @@ export class AgberoRenderer3D {
       this.bikeProceduralSubgroup.add(mirror);
     }
 
-    // 4. 3D "EXPRESS" Dispatch Courier Box on Rear Rack + Glowing LED Tail Light & Lagos Plate
+    // 4. 3D "EXPRESS" Dispatch Courier Box on Rear Rack + Curved Rear Mudguard + Reactive LED Brake Light
+    const fender = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.41, 0.41, 0.28, 12, 1, true, Math.PI * 0.15, Math.PI * 0.7).rotateZ(Math.PI / 2),
+      this.skinPrimaryMat
+    );
+    fender.position.set(0, 0.38, 0.72);
+    this.bikeProceduralSubgroup.add(fender);
+
     const boxGroup = new THREE.Group();
-    boxGroup.position.set(0, 0.92, 0.52);
+    boxGroup.position.set(0, 0.94, 0.54);
     const cargoBox = new THREE.Mesh(
-      new THREE.BoxGeometry(0.62, 0.44, 0.48),
+      new THREE.BoxGeometry(0.64, 0.44, 0.5),
       this.skinPrimaryMat
     );
     cargoBox.castShadow = true;
     boxGroup.add(cargoBox);
 
+    const boxLid = new THREE.Mesh(
+      new THREE.BoxGeometry(0.67, 0.08, 0.53),
+      darkFrameMat
+    );
+    boxLid.position.y = 0.22;
+    boxGroup.add(boxLid);
+
     const expressDecal = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.54, 0.22),
+      new THREE.BoxGeometry(0.56, 0.22, 0.03),
       new THREE.MeshBasicMaterial({ map: this.createExpressBadgeTexture() })
     );
-    expressDecal.position.set(0, 0, 0.245);
+    expressDecal.position.set(0, -0.02, 0.26);
     boxGroup.add(expressDecal);
     this.bikeProceduralSubgroup.add(boxGroup);
 
-    // Rear Glowing LED Tail-Light Bar & Nigerian License Plate
+    // Reactive Glowing LED Brake Tail-Light Bar + Real Brake PointLight + Lagos License Plate
+    this.bikeTailLightMat = new THREE.MeshBasicMaterial({ color: '#B91C1C' });
     const tailLight = new THREE.Mesh(
-      new THREE.BoxGeometry(0.38, 0.09, 0.05),
-      new THREE.MeshBasicMaterial({ color: '#FF2E2E' })
+      new THREE.BoxGeometry(0.38, 0.09, 0.06),
+      this.bikeTailLightMat
     );
     tailLight.position.set(0, 0.67, 0.78);
     this.bikeProceduralSubgroup.add(tailLight);
 
+    this.bikeBrakeLight = new THREE.PointLight('#FF1A1A', 1.1, 6);
+    this.bikeBrakeLight.position.set(0, 0.72, 0.85);
+    root.add(this.bikeBrakeLight);
+
     const plate = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.24, 0.12),
+      new THREE.BoxGeometry(0.26, 0.12, 0.02),
       new THREE.MeshBasicMaterial({ color: '#F8FAFC' })
     );
-    plate.position.set(0, 0.54, 0.8);
+    plate.position.set(0, 0.54, 0.81);
     plate.rotation.x = -0.18;
     this.bikeProceduralSubgroup.add(plate);
 
-    // 5. 3D Agbero Rider (Legs, Yellow High-Vis Reflective Vest with X-Straps, Arms & Glossy Helmet)
+    // 5. Articulated 3D Agbero Rider (Legs + Independent Leaning Upper Body, Vest, Arms, Glossy Visor Helmet)
     const denimMat = new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.85 });
+    const bootMat = new THREE.MeshStandardMaterial({ color: '#0F0E14', roughness: 0.7 });
     const vestMat = new THREE.MeshStandardMaterial({
       map: this.createAgberoVestTexture(),
       roughness: 0.55,
@@ -1548,41 +1630,62 @@ export class AgberoRenderer3D {
     });
     const sleeveMat = new THREE.MeshStandardMaterial({ color: '#17171F', roughness: 0.65 });
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.58, 0.3), vestMat);
-    torso.position.set(0, 1.28, 0.05);
-    torso.rotation.x = -0.28;
-    torso.castShadow = true;
-    this.bikeProceduralSubgroup.add(torso);
-
     for (const side of [-1, 1]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.46, 0.22), denimMat);
       leg.position.set(side * 0.26, 0.78, -0.08);
       leg.rotation.x = 0.32;
       this.bikeProceduralSubgroup.add(leg);
 
-      const arm = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.065, 0.055, 0.58, 8),
-        sleeveMat
-      );
-      arm.position.set(side * 0.31, 1.24, -0.26);
-      arm.rotation.x = Math.PI / 2.6;
-      arm.rotation.z = side * 0.22;
-      this.bikeProceduralSubgroup.add(arm);
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.28), bootMat);
+      boot.position.set(side * 0.28, 0.48, -0.04);
+      this.bikeProceduralSubgroup.add(boot);
     }
 
-    // Glossy Spherical 3D Crash Helmet with Center Racing Stripe
+    // Rider Upper Body Pivot (Leans smoothly into turns & shifts weight when braking!)
+    this.riderUpperBody = new THREE.Group();
+    this.riderUpperBody.position.set(0, 1.0, 0.12);
+    this.riderUpperBody.rotation.x = -0.26;
+    this.bikeProceduralSubgroup.add(this.riderUpperBody);
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.58, 0.3), vestMat);
+    torso.position.set(0, 0.28, -0.04);
+    torso.castShadow = true;
+    this.riderUpperBody.add(torso);
+
+    for (const side of [-1, 1]) {
+      const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), sleeveMat);
+      shoulder.position.set(side * 0.28, 0.48, -0.05);
+      this.riderUpperBody.add(shoulder);
+
+      const arm = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.068, 0.055, 0.62, 8),
+        sleeveMat
+      );
+      arm.position.set(side * 0.32, 0.3, -0.32);
+      arm.rotation.x = Math.PI / 2.35;
+      arm.rotation.z = side * 0.18;
+      this.riderUpperBody.add(arm);
+    }
+
+    // Glossy Spherical 3D Crash Helmet with Center Racing Stripe & Smoked Visor
     const helmet = new THREE.Mesh(
-      new THREE.SphereGeometry(0.23, 22, 18),
+      new THREE.SphereGeometry(0.24, 22, 18),
       this.skinSecondaryMat
     );
-    helmet.position.set(0, 1.68, -0.06);
+    helmet.position.set(0, 0.7, -0.08);
     helmet.castShadow = true;
     const stripe = new THREE.Mesh(
-      new THREE.BoxGeometry(0.07, 0.38, 0.47),
+      new THREE.BoxGeometry(0.07, 0.38, 0.49),
       this.skinAccentMat
     );
     helmet.add(stripe);
-    this.bikeProceduralSubgroup.add(helmet);
+    const visor = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.245, 0.245, 0.12, 14, 1, true, Math.PI * 0.65, Math.PI * 0.7),
+      new THREE.MeshStandardMaterial({ color: '#090D16', roughness: 0.1, metalness: 0.9 })
+    );
+    visor.position.set(0, 0.02, 0);
+    helmet.add(visor);
+    this.riderUpperBody.add(helmet);
 
     // Fluttering Red Scarf
     this.scarfMesh = new THREE.Mesh(
@@ -1593,8 +1696,8 @@ export class AgberoRenderer3D {
         roughness: 0.6,
       })
     );
-    this.scarfMesh.position.set(-0.08, 1.5, 0.22);
-    this.bikeProceduralSubgroup.add(this.scarfMesh);
+    this.scarfMesh.position.set(-0.08, 0.52, 0.15);
+    this.riderUpperBody.add(this.scarfMesh);
 
     // 6. Power-Up 3D FX: Juju Shield Energy Sphere, Magnet Ring & Wheelie 2X Ring
     this.shieldSphereMesh = new THREE.Mesh(
@@ -1655,6 +1758,10 @@ export class AgberoRenderer3D {
     let created: PooledObstacleMesh;
     if (type === 'DANFO') {
       created = this.buildDanfoBus3D();
+    } else if (type === 'BRT') {
+      created = this.buildBrtBus3D();
+    } else if (type === 'TAXI') {
+      created = this.buildLagosTaxi3D();
     } else if (type === 'KEKE') {
       created = this.buildKekeNapep3D();
     } else {
@@ -1867,6 +1974,430 @@ export class AgberoRenderer3D {
     group.add(blinkerLeft, blinkerRight);
 
     return { group, type: 'DANFO', inUse: true, blinkerLeft, blinkerRight };
+  }
+
+  /**
+   * Lagos Blue BRT Corridor Bus (Sleek LAMATA Sky-Blue & White long-wheelbase transit bus)
+   */
+  private buildBrtBus3D(): PooledObstacleMesh {
+    const group = new THREE.Group();
+    const w = 2.26;
+    const h = 2.82;
+    const len = 5.65;
+
+    const sideMat = new THREE.MeshStandardMaterial({
+      map: this.createBrtSideTexture(),
+      roughness: 0.3,
+      metalness: 0.25,
+    });
+    const rearMat = new THREE.MeshStandardMaterial({
+      map: this.createBrtRearTexture(),
+      roughness: 0.32,
+      metalness: 0.25,
+    });
+    const roofMat = new THREE.MeshStandardMaterial({
+      color: '#F1F5F9',
+      roughness: 0.45,
+      metalness: 0.15,
+    });
+    const darkUnderMat = new THREE.MeshStandardMaterial({ color: '#0F172A', roughness: 0.9 });
+
+    const bodyGeo = this.createSculptedDanfoBodyGeometry(w, h, len);
+    const bodyMesh = new THREE.Mesh(bodyGeo, [
+      sideMat,
+      sideMat,
+      roofMat,
+      darkUnderMat,
+      rearMat,
+      sideMat,
+    ]);
+    bodyMesh.position.set(0, h / 2 + 0.34, 0);
+    bodyMesh.castShadow = true;
+    bodyMesh.receiveShadow = true;
+    group.add(bodyMesh);
+
+    // Rooftop Twin White AC Pods (Signature Lagos BRT silhouette!)
+    const acPodMat = new THREE.MeshStandardMaterial({ color: '#E2E8F0', roughness: 0.4 });
+    for (const sz of [-1.1, 0.95]) {
+      const acPod = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.26, 1.35), acPodMat);
+      acPod.position.set(0, h + 0.42, sz);
+      group.add(acPod);
+    }
+
+    // Contact shadow + 4 heavy transit tires
+    const aoGeo = new THREE.PlaneGeometry(w * 1.12, len * 1.06);
+    aoGeo.rotateX(-Math.PI / 2);
+    const aoShadow = new THREE.Mesh(
+      aoGeo,
+      new THREE.MeshBasicMaterial({
+        color: '#050408',
+        transparent: true,
+        opacity: 0.64,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      })
+    );
+    aoShadow.position.set(0, 0.032, 0);
+    group.add(aoShadow);
+
+    const wheelGeo = this.wheelGeo.clone();
+    wheelGeo.rotateZ(Math.PI / 2);
+    const tireMat = new THREE.MeshStandardMaterial({ color: '#111116', roughness: 0.88 });
+    for (const sx of [-w / 2 + 0.12, w / 2 - 0.12]) {
+      for (const sz of [-len * 0.34, len * 0.32]) {
+        const wheel = new THREE.Mesh(wheelGeo, tireMat);
+        wheel.scale.set(1.15, 1.15, 1.15);
+        wheel.position.set(sx, 0.41, sz);
+        group.add(wheel);
+      }
+    }
+
+    // Vertical Red LED BRT Brake Strips
+    const tailMat = new THREE.MeshBasicMaterial({
+      color: '#FF2A2A',
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    for (const sx of [-w * 0.38, w * 0.38]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.56, 0.06), tailMat);
+      strip.position.set(sx, 1.05, len / 2 + 0.02);
+      group.add(strip);
+    }
+
+    return { group, type: 'BRT', inUse: true };
+  }
+
+  /**
+   * Classic Lagos Yellow-with-Black-Stripe Cab Sedan ("LAGOS CAB")
+   */
+  private buildLagosTaxi3D(): PooledObstacleMesh {
+    const group = new THREE.Group();
+    const w = 1.94;
+    const len = 3.75;
+
+    const yellowPaint = new THREE.MeshStandardMaterial({
+      color: '#F5C400',
+      roughness: 0.32,
+      metalness: 0.25,
+    });
+    const blackStripe = new THREE.MeshStandardMaterial({
+      color: '#111116',
+      roughness: 0.5,
+      metalness: 0.2,
+    });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: '#0F172A',
+      roughness: 0.12,
+      metalness: 0.85,
+    });
+    const rearMat = new THREE.MeshStandardMaterial({
+      map: this.createLagosTaxiRearTexture(),
+      roughness: 0.35,
+      metalness: 0.2,
+    });
+
+    // Lower Sedan Body (hood + doors + trunk)
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(w, 0.72, len), [
+      yellowPaint,
+      yellowPaint,
+      yellowPaint,
+      blackStripe,
+      rearMat,
+      yellowPaint,
+    ]);
+    lower.position.set(0, 0.66, 0);
+    lower.castShadow = true;
+    lower.receiveShadow = true;
+    group.add(lower);
+
+    // Classic Lagos Cab Black Horizontal Waist Stripes on Both Sides
+    for (const sx of [-w / 2 - 0.015, w / 2 + 0.015]) {
+      const stripe1 = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.11, len * 0.96), blackStripe);
+      stripe1.position.set(sx, 0.76, 0);
+      const stripe2 = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.08, len * 0.96), blackStripe);
+      stripe2.position.set(sx, 0.58, 0);
+      group.add(stripe1, stripe2);
+    }
+
+    // Sloped Sedan Greenhouse Cabin + Rear Windshield
+    const cabin = new THREE.Mesh(
+      this.createSculptedDanfoBodyGeometry(w * 0.86, 0.64, len * 0.54),
+      [glassMat, glassMat, yellowPaint, blackStripe, glassMat, glassMat]
+    );
+    cabin.position.set(0, 1.3, 0.08);
+    cabin.castShadow = true;
+    group.add(cabin);
+
+    // Illuminated Yellow "TAXI" Roof Beacon
+    const taxiSign = new THREE.Mesh(
+      new THREE.BoxGeometry(0.58, 0.16, 0.22),
+      new THREE.MeshBasicMaterial({ color: '#FEF08A' })
+    );
+    taxiSign.position.set(0, 1.69, -0.05);
+    group.add(taxiSign);
+
+    // Contact shadow + 4 wheels
+    const aoGeo = new THREE.PlaneGeometry(w * 1.12, len * 1.06);
+    aoGeo.rotateX(-Math.PI / 2);
+    const aoShadow = new THREE.Mesh(
+      aoGeo,
+      new THREE.MeshBasicMaterial({
+        color: '#050408',
+        transparent: true,
+        opacity: 0.6,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      })
+    );
+    aoShadow.position.set(0, 0.032, 0);
+    group.add(aoShadow);
+
+    const wheelGeo = this.wheelGeo.clone();
+    wheelGeo.rotateZ(Math.PI / 2);
+    const tireMat = new THREE.MeshStandardMaterial({ color: '#111116', roughness: 0.88 });
+    for (const sx of [-w / 2 + 0.08, w / 2 - 0.08]) {
+      for (const sz of [-len * 0.31, len * 0.31]) {
+        const wheel = new THREE.Mesh(wheelGeo, tireMat);
+        wheel.scale.set(0.85, 0.85, 0.85);
+        wheel.position.set(sx, 0.31, sz);
+        group.add(wheel);
+      }
+    }
+
+    return { group, type: 'TAXI', inUse: true };
+  }
+
+  private createBrtSideTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    // Crisp White upper + Iconic LAMATA Sky-Blue lower body
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.fillStyle = '#0284C7';
+    ctx.fillRect(0, 128, 512, 128);
+    ctx.fillStyle = '#0369A1';
+    ctx.fillRect(0, 210, 512, 46);
+    // Panoramic tinted windows
+    ctx.fillStyle = '#0F172A';
+    for (let x = 22; x < 480; x += 78) {
+      ctx.fillRect(x, 26, 64, 84);
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '900 28px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('LAGOS BRT • LAMATA', 256, 178);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createBrtRearTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 320;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(0, 0, 256, 140);
+    ctx.fillStyle = '#0284C7';
+    ctx.fillRect(0, 140, 256, 180);
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(26, 26, 204, 86);
+    ctx.fillStyle = '#FACC15';
+    ctx.font = '900 24px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('LAGOS BRT', 128, 178);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 18px sans-serif';
+    ctx.fillText('MILE 12 — CMS', 128, 212);
+    ctx.fillStyle = '#111116';
+    ctx.fillRect(0, 276, 256, 44);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createLagosTaxiRearTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#F5C400';
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.fillStyle = '#111116';
+    ctx.fillRect(0, 38, 256, 16);
+    ctx.fillStyle = '#DC2626';
+    ctx.fillRect(14, 18, 48, 26);
+    ctx.fillRect(194, 18, 48, 26);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(88, 66, 80, 26);
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '900 16px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('LAGOS CAB', 128, 84);
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(0, 102, 256, 26);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private initFootbridgeAndDropZone() {
+    // 1. Iconic Ojuelegba / Oshodi Concrete Pedestrian Footbridge (with 5 Walking Commuters!)
+    this.footbridgeGroup = new THREE.Group();
+    const concreteMat = new THREE.MeshStandardMaterial({ color: '#94A3B8', roughness: 0.85 });
+    const railMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.5, metalness: 0.6 });
+    const deckW = ROAD_WIDTH * WORLD_SCALE + 4.4; // Spans all 3 lanes + kerbs
+
+    // Elevated Concrete Deck
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.55, 2.6), concreteMat);
+    deck.position.set(0, 5.45, 0);
+    this.footbridgeGroup.add(deck);
+
+    // Steel Handrails on Front & Back of Footbridge
+    for (const rz of [-1.22, 1.22]) {
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.1, 0.08), railMat);
+      topBar.position.set(0, 6.45, rz);
+      const midBar = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.08, 0.06), railMat);
+      midBar.position.set(0, 6.02, rz);
+      this.footbridgeGroup.add(topBar, midBar);
+    }
+
+    // Twin Concrete Staircase Towers on Left & Right Sidewalks
+    for (const sx of [-deckW / 2 + 0.6, deckW / 2 - 0.6]) {
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(1.5, 6.5, 2.8), concreteMat);
+      tower.position.set(sx, 3.25, 0);
+      this.footbridgeGroup.add(tower);
+    }
+
+    // Green Nigerian Highway Overhead Signboard Mounted on the Footbridge Face
+    const bridgeSign = new THREE.Mesh(
+      new THREE.BoxGeometry(7.2, 1.15, 0.16),
+      new THREE.MeshStandardMaterial({
+        map: this.createSignboardTexture('OJUELEGBA • YABA • CMS'),
+        roughness: 0.4,
+      })
+    );
+    bridgeSign.position.set(0, 5.55, 1.38);
+    this.footbridgeGroup.add(bridgeSign);
+
+    // 5 Articulated Commuters Walking Across the Top of the Pedestrian Footbridge!
+    const skinMat = new THREE.MeshStandardMaterial({ color: '#4A2C1D', roughness: 0.7 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.85 });
+    const walkerColors = ['#F8FAFC', '#FACC15', '#0D9488', '#DC2626', '#2563EB'];
+    const dummyShared = {
+      trayMats: [pantsMat],
+      goodsMat: pantsMat,
+      beretMat: pantsMat,
+      barrowMat: pantsMat,
+      sackMat: pantsMat,
+    };
+    for (let w = 0; w < 5; w++) {
+      const rig = this.buildPedestrian3D(
+        skinMat,
+        new THREE.MeshStandardMaterial({ color: walkerColors[w], roughness: 0.7 }),
+        pantsMat,
+        'NONE',
+        w,
+        dummyShared
+      );
+      rig.mesh.position.set(-5.5 + w * 2.6, 5.72, (w % 2 === 0 ? -0.45 : 0.45));
+      this.footbridgeGroup.add(rig.mesh);
+      this.footbridgeWalkers.push({
+        ...rig,
+        dir: w % 2 === 0 ? 1 : -1,
+        speed: 1.5 + (w % 3) * 0.45,
+        phase: w * 1.4,
+      });
+    }
+    this.scene.add(this.footbridgeGroup);
+
+    // 2. Glowing 3D Delivery Drop-Off Zone (Appears in targetLane when approaching a Delivery Contract!)
+    this.dropZoneGroup = new THREE.Group();
+    const zoneW = LANE_WIDTH * WORLD_SCALE * 0.92;
+    this.dropZoneMat = new THREE.MeshBasicMaterial({
+      color: '#F5C400',
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const pad = new THREE.Mesh(
+      new THREE.PlaneGeometry(zoneW, 6.2).rotateX(-Math.PI / 2),
+      this.dropZoneMat
+    );
+    pad.position.y = 0.045;
+    this.dropZoneGroup.add(pad);
+
+    // Twin Vertical Glowing Drop-Off Beacon Pillars flanking the lane
+    const pillarMat = new THREE.MeshBasicMaterial({
+      color: '#F5C400',
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    for (const sx of [-zoneW / 2, zoneW / 2]) {
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.22, 4.8, 8), pillarMat);
+      beam.position.set(sx, 2.4, 0);
+      this.dropZoneGroup.add(beam);
+    }
+    this.dropZoneGroup.visible = false;
+    this.scene.add(this.dropZoneGroup);
+  }
+
+  private syncFootbridgeAndDropZone(
+    engine: AgberoGameEngine,
+    safeDt: number,
+    isLobbyShowcase: boolean
+  ) {
+    // 1. Scroll & Animate Overhead Lagos Pedestrian Footbridge every 1,750 logical units
+    const period = 1750;
+    const wrapped = (engine.roadScrollOffset + 650) % period;
+    const logY = -1420 + wrapped;
+    const c = this.toWorld3D(ROAD_CENTER_X, logY, engine);
+    this.footbridgeGroup.visible = !isLobbyShowcase && logY < 760;
+    if (this.footbridgeGroup.visible) {
+      this.footbridgeGroup.position.set(c.x, c.y, c.z);
+      this.footbridgeGroup.rotation.y = -Math.atan(c.curveSlopeX);
+      const emerge = logY < -1260 ? Math.max(0.01, (logY + 1420) / 160) : 1;
+      this.footbridgeGroup.scale.setScalar(emerge);
+
+      for (const w of this.footbridgeWalkers) {
+        w.mesh.position.x += w.dir * w.speed * safeDt;
+        if (w.mesh.position.x > 6.2) w.dir = -1;
+        if (w.mesh.position.x < -6.2) w.dir = 1;
+        w.mesh.rotation.y = w.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+        const stride = Math.sin(this.animClock * 6.5 + w.phase) * 0.55;
+        w.leftLeg.rotation.x = stride;
+        w.rightLeg.rotation.x = -stride;
+        w.leftArm.rotation.x = -stride * 0.7;
+        w.rightArm.rotation.x = stride * 0.7;
+      }
+    }
+
+    // 2. Sync Glowing 3D Delivery Drop-Off Zone when a Delivery Mission approaches!
+    if (!isLobbyShowcase && engine.mission.active && engine.mission.dropZoneY !== null) {
+      const zPos = this.toWorld3D(
+        LANE_CENTERS[engine.mission.targetLane],
+        engine.mission.dropZoneY,
+        engine
+      );
+      this.dropZoneGroup.visible = zPos.distAhead < 94;
+      this.dropZoneGroup.position.set(zPos.x, zPos.y, zPos.z);
+      this.dropZoneGroup.rotation.y = -Math.atan(zPos.curveSlopeX);
+      this.dropZoneMat.opacity = 0.42 + 0.25 * Math.sin(this.animClock * 9);
+    } else {
+      this.dropZoneGroup.visible = false;
+    }
   }
 
   /**
@@ -2695,6 +3226,32 @@ export class AgberoRenderer3D {
           );
           signBoard.position.set(side * 4.32, 3.65, 0);
           buildingGroup.add(signBoard);
+
+          // Giant Towering Nigerian Highway Billboard on Steel Monopole above every 3rd shop!
+          if (slot % 3 === 1) {
+            const bbPole = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.18, 0.24, 9.8, 8),
+              metalArmMat
+            );
+            bbPole.position.set(side * 5.6, 4.9, -2.8);
+            buildingGroup.add(bbPole);
+
+            const bbTitles = [
+              { t: 'EKO FOR SHOW', s: 'LAGOS NEVER SLEEPS', bg: '#111116', fg: '#F5C400' },
+              { t: 'NO TIME', s: 'FASTEST DISPATCH IN LAGOS', bg: '#7C2D12', fg: '#FEF3C7' },
+              { t: 'SHARP DELIVERY', s: 'MAINLAND TO ISLAND', bg: '#14532D', fg: '#F8FAFC' },
+            ];
+            const bbSpec = bbTitles[seed % bbTitles.length];
+            const bbBoard = new THREE.Mesh(
+              new THREE.BoxGeometry(0.26, 2.6, 6.2),
+              new THREE.MeshStandardMaterial({
+                map: this.createShopSignTexture(bbSpec.t, bbSpec.s, bbSpec.bg, bbSpec.fg),
+                roughness: 0.42,
+              })
+            );
+            bbBoard.position.set(side * 5.2, 9.4, -2.8);
+            buildingGroup.add(bbBoard);
+          }
         } else if (archetype === 3) {
           const cW = 7.4;
           const cH = 5.8;
@@ -3874,7 +4431,23 @@ export class AgberoRenderer3D {
           if (!inBrakeLamp && r > 85 && redDominance > 36 && r > g * 1.48 && r > b * 1.42) {
             const blend = Math.min(1, (redDominance - 36) / 55);
             const lum = (r * 0.52 + g * 0.33 + b * 0.15) / 255;
-            if (skinVariant === 'GOLD_AGBERO') {
+            if (skinVariant === 'LAGOS_GREEN') {
+              // Metallic Yaba Emerald Forest Green
+              const grR = Math.min(255, Math.round(lum * 55));
+              const grG = Math.min(255, Math.round(lum * 265 + 16));
+              const grB = Math.min(255, Math.round(lum * 115));
+              d[i] = Math.round(r * (1 - blend) + grR * blend);
+              d[i + 1] = Math.round(g * (1 - blend) + grG * blend);
+              d[i + 2] = Math.round(b * (1 - blend) + grB * blend);
+            } else if (skinVariant === 'OBALENDE_BLUE') {
+              // Deep Metallic Cobalt Blue
+              const blR = Math.min(255, Math.round(lum * 42));
+              const blG = Math.min(255, Math.round(lum * 135 + 8));
+              const blB = Math.min(255, Math.round(lum * 315 + 24));
+              d[i] = Math.round(r * (1 - blend) + blR * blend);
+              d[i + 1] = Math.round(g * (1 - blend) + blG * blend);
+              d[i + 2] = Math.round(b * (1 - blend) + blB * blend);
+            } else if (skinVariant === 'GOLD_AGBERO') {
               // Gleaming 24K Gold / Danfo-Yellow metallic finish
               const goldR = Math.min(255, Math.round(lum * 315 + 22));
               const goldG = Math.min(255, Math.round(lum * 238 + 8));
@@ -3882,6 +4455,12 @@ export class AgberoRenderer3D {
               d[i] = Math.round(r * (1 - blend) + goldR * blend);
               d[i + 1] = Math.round(g * (1 - blend) + goldG * blend);
               d[i + 2] = Math.round(b * (1 - blend) + goldB * blend);
+            } else if (skinVariant === 'STEALTH_BLACK') {
+              // Matte Carbon-Black / Gunmetal Stealth
+              const st = Math.min(255, Math.round(lum * 118 + 12));
+              d[i] = Math.round(r * (1 - blend) + st * blend);
+              d[i + 1] = Math.round(g * (1 - blend) + st * blend);
+              d[i + 2] = Math.round(b * (1 - blend) + (st + 6) * blend);
             } else if (skinVariant === 'CYBER_LAGOS') {
               // Anodized Eko-Atlantic Electric Cyan & Ultraviolet Pearlescent finish
               const pearlShift = Math.max(0, Math.min(1, (ny - 0.15) * 1.35));
@@ -3891,6 +4470,14 @@ export class AgberoRenderer3D {
               d[i] = Math.round(r * (1 - blend) + cyR * blend);
               d[i + 1] = Math.round(g * (1 - blend) + cyG * blend);
               d[i + 2] = Math.round(b * (1 - blend) + cyB * blend);
+            } else if (skinVariant === 'VI_ROYAL') {
+              // Bespoke Pearl-White & Subtle Rose-Gold Flagship Finish
+              const prR = Math.min(255, Math.round(lum * 320 + 75));
+              const prG = Math.min(255, Math.round(lum * 298 + 65));
+              const prB = Math.min(255, Math.round(lum * 290 + 62));
+              d[i] = Math.round(r * (1 - blend) + prR * blend);
+              d[i + 1] = Math.round(g * (1 - blend) + prG * blend);
+              d[i + 2] = Math.round(b * (1 - blend) + prB * blend);
             }
           }
         }

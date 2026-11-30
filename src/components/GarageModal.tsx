@@ -17,15 +17,6 @@ import {
   ArrowCounterClockwise,
 } from '@phosphor-icons/react';
 
-const SKIN_STATS: Record<
-  BikeSkinId,
-  { handling: number; visibility: number; prestige: number }
-> = {
-  RED_BOXER: { handling: 78, visibility: 74, prestige: 60 },
-  GOLD_AGBERO: { handling: 88, visibility: 92, prestige: 95 },
-  CYBER_LAGOS: { handling: 96, visibility: 99, prestige: 100 },
-};
-
 export interface LoadoutPanelProps {
   activeTab: 'BIKES' | 'UPGRADES';
   onTabChange: (tab: 'BIKES' | 'UPGRADES') => void;
@@ -47,7 +38,6 @@ export const LoadoutPanel: React.FC<LoadoutPanelProps> = ({
 }) => {
   const skinList = Object.values(BIKE_SKINS);
   const inspectedSpec = BIKE_SKINS[previewSkinId] || BIKE_SKINS[save.selectedSkin];
-  const inspectedStats = SKIN_STATS[inspectedSpec.id];
 
   const persistSave = (next: PlayerSaveData) => {
     savePlayerSave(next);
@@ -129,74 +119,90 @@ export const LoadoutPanel: React.FC<LoadoutPanelProps> = ({
         </div>
       )}
 
-      {/* BIKES */}
+      {/* BIKES (7 Tiers — Escalating Specs & Prices) */}
       {activeTab === 'BIKES' && (
         <div className="flex flex-col gap-2">
-          {skinList.map((skin) => {
-            const isUnlocked = save.unlockedSkins.includes(skin.id);
-            const isEquipped = save.selectedSkin === skin.id;
-            const isInspecting = previewSkinId === skin.id;
-            const canAfford = save.walletNaira >= skin.price;
+          <div className="flex flex-col gap-1.5 max-h-[260px] sm:max-h-[320px] overflow-y-auto pr-1">
+            {skinList.map((skin) => {
+              const isUnlocked = save.unlockedSkins.includes(skin.id);
+              const isEquipped = save.selectedSkin === skin.id;
+              const isInspecting = previewSkinId === skin.id;
+              const canAfford = save.walletNaira >= skin.price;
 
-            return (
-              <div
-                key={skin.id}
-                onClick={() => handleInspectSkin(skin.id)}
-                className={`flex items-center justify-between gap-3 p-3 rounded-xl border transition-colors cursor-pointer ${
-                  isInspecting
-                    ? 'bg-white/10 border-white/40'
-                    : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/10'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="text-xs sm:text-sm font-semibold text-white truncate">
-                    {skin.name}
-                  </div>
-                  <p className="text-[11px] text-white/50 truncate mt-0.5">
-                    {skin.tagline}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleUnlockOrEquipSkin(skin.id);
-                  }}
-                  disabled={!isUnlocked && !canAfford}
-                  className={`shrink-0 py-1.5 px-3 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    isEquipped
-                      ? 'bg-white/15 text-white'
-                      : isUnlocked
-                      ? 'bg-white text-neutral-950 hover:bg-white/90'
-                      : canAfford
-                      ? 'bg-[#F5C400] hover:bg-[#FFD01A] text-neutral-950'
-                      : 'bg-white/5 text-white/30 cursor-not-allowed'
+              return (
+                <div
+                  key={skin.id}
+                  onClick={() => handleInspectSkin(skin.id)}
+                  className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                    isInspecting
+                      ? 'bg-white/10 border-white/40'
+                      : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/10'
                   }`}
                 >
-                  {isEquipped ? (
-                    <>
-                      <Check weight="bold" className="w-3.5 h-3.5" />
-                      <span>Equipped</span>
-                    </>
-                  ) : isUnlocked ? (
-                    <span>Equip</span>
-                  ) : (
-                    <>
-                      <LockSimple weight="bold" className="w-3.5 h-3.5" />
-                      <span className="font-mono">₦{skin.price.toLocaleString()}</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            );
-          })}
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="w-2.5 h-7 rounded-full shrink-0 border border-white/25"
+                      style={{ backgroundColor: skin.primaryColor }}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-white truncate">
+                        {skin.name}
+                      </div>
+                      <p className="text-[10px] text-white/50 truncate">
+                        {skin.payoutMult > 1
+                          ? `${Math.round((skin.payoutMult - 1) * 100)}% Cash Bonus • ${skin.tagline}`
+                          : skin.tagline}
+                      </p>
+                    </div>
+                  </div>
 
-          {/* Minimalist Bike Stats */}
-          <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3 mt-1 space-y-2">
-            <StatBar label="Handling" value={inspectedStats.handling} />
-            <StatBar label="Headlight" value={inspectedStats.visibility} />
-            <StatBar label="Style" value={inspectedStats.prestige} />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleUnlockOrEquipSkin(skin.id);
+                    }}
+                    disabled={!isUnlocked && !canAfford}
+                    className={`shrink-0 py-1.5 px-2.5 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                      isEquipped
+                        ? 'bg-white/15 text-white'
+                        : isUnlocked
+                        ? 'bg-white text-neutral-950 hover:bg-white/90'
+                        : canAfford
+                        ? 'bg-[#F5C400] hover:bg-[#FFD01A] text-neutral-950'
+                        : 'bg-white/5 text-white/30 cursor-not-allowed'
+                    }`}
+                  >
+                    {isEquipped ? (
+                      <>
+                        <Check weight="bold" className="w-3 h-3" />
+                        <span>Active</span>
+                      </>
+                    ) : isUnlocked ? (
+                      <span>Equip</span>
+                    ) : (
+                      <>
+                        <LockSimple weight="bold" className="w-3 h-3" />
+                        <span className="font-mono">₦{skin.price.toLocaleString()}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Live Gameplay Spec Readout for Inspected Bike */}
+          <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3 mt-0.5 space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-white">{inspectedSpec.name}</span>
+              <span className="font-mono text-[#F5C400]">
+                {inspectedSpec.payoutMult.toFixed(2)}x Payout
+              </span>
+            </div>
+            <StatBar label="Handling" value={inspectedSpec.handlingStat} />
+            <StatBar label="Top Speed" value={inspectedSpec.speedStat} />
+            <StatBar label="Payout" value={inspectedSpec.payoutStat} />
           </div>
         </div>
       )}
