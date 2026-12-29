@@ -167,15 +167,35 @@ export interface ExhaustParticle {
   color: string;
 }
 
+export type MissionPhase = 'IDLE' | 'OFFER' | 'PICKUP' | 'DROPOFF';
+
 export interface DeliveryMissionState {
   active: boolean;
+  phase: MissionPhase;
   title: string;
+  pickupName: string;
   destination: string;
+  senderName: string;
+  pickupLane: LaneIndex;
+  dropoffLane: LaneIndex;
   targetLane: LaneIndex;
+  pickupDistanceM: number;
+  dropoffDistanceM: number;
   targetDistanceM: number;
   rewardNaira: number;
+  offerTimeRemaining: number;
+  cooldownTimer: number;
   dropZoneY: number | null;
+  handedOff: boolean;
   completed: boolean;
+  interactionType: 'NONE' | 'PICKUP' | 'DROPOFF';
+  interactionProgress: number; // 0 to 1 during 1.3s stop-and-handoff interaction
+}
+
+export interface MinimapTrafficBlip {
+  lane: LaneIndex;
+  normDist: number; // 0 = at player, 1 = far ahead on horizon
+  isBus: boolean;
 }
 
 export interface PlayerState {
@@ -212,10 +232,17 @@ export interface GameHUDData {
   isWheelie: boolean;
   isBraking: boolean;
   slipstreamProgress: number; // 0 to 100
+  missionPhase: MissionPhase;
   missionTitle: string | null;
+  missionPickupName: string | null;
+  missionDestination: string | null;
+  missionSenderName: string | null;
+  missionOfferTimer: number;
   missionDistanceLeft: number;
   missionTargetLane: LaneIndex | null;
   missionReward: number;
+  playerLane: LaneIndex;
+  minimapTraffic: MinimapTrafficBlip[];
   bossActive: boolean;
   bossTimeRemaining: number;
   vipConvoyWarningLane: LaneIndex | null;

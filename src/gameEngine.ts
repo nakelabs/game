@@ -70,11 +70,41 @@ const BOSS_TAUNTS = [
 ];
 
 const DELIVERY_CONTRACTS = [
-  { title: 'Hot Jollof → Yaba', destination: 'YABA DROP-OFF', reward: 450 },
-  { title: 'Express Parcel → Obalende', destination: 'OBALENDE PARK', reward: 550 },
-  { title: 'Phone Order → Computer Village', destination: 'IKEJA HUB', reward: 650 },
-  { title: 'Suya Pack → Surulere', destination: 'SURULERE DROP', reward: 500 },
-  { title: 'VIP Docs → Victoria Island', destination: 'VI TOWER', reward: 800 },
+  {
+    title: 'Hot Jollof Pack',
+    pickupName: 'Mama Put Ojuelegba',
+    destination: 'Yaba Tech Hub',
+    senderName: 'Iya Basira',
+    reward: 550,
+  },
+  {
+    title: 'Express Phone Box',
+    pickupName: 'Computer Village',
+    destination: 'Obalende Park',
+    senderName: 'Chidi Gadgets',
+    reward: 700,
+  },
+  {
+    title: 'Suya & Chilled Drinks',
+    pickupName: 'Mallam Musa Grill',
+    destination: 'Surulere Estate',
+    senderName: 'Mallam Musa',
+    reward: 600,
+  },
+  {
+    title: 'Urgent Legal Docs',
+    pickupName: 'Marina Chambers',
+    destination: 'VI Eko Tower',
+    senderName: 'Barrister Tunde',
+    reward: 950,
+  },
+  {
+    title: 'Ankara Fashion Bag',
+    pickupName: 'Balogun Market',
+    destination: 'Lekki Phase 1 Gate',
+    senderName: 'Alhaja Kemi',
+    reward: 850,
+  },
 ];
 
 const STAGES = [
@@ -123,7 +153,7 @@ class SoundFX {
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      this.ctx.resume().catch(() => { });
     }
     return this.ctx;
   }
@@ -571,16 +601,28 @@ export class AgberoGameEngine {
   private bufferedLaneTimer = 0;
   private brakeSpeedFactor = 1.0;
 
-  // Live Delivery Drop-Off Mission System
+  // Live Interactive Dispatch System (OFFER -> Accept/Reject -> PICKUP from NPC -> DROPOFF)
   public mission: DeliveryMissionState = {
-    active: true,
+    active: false,
+    phase: 'IDLE',
     title: DELIVERY_CONTRACTS[0].title,
+    pickupName: DELIVERY_CONTRACTS[0].pickupName,
     destination: DELIVERY_CONTRACTS[0].destination,
-    targetLane: 1,
-    targetDistanceM: 750,
+    senderName: DELIVERY_CONTRACTS[0].senderName,
+    pickupLane: 2,
+    dropoffLane: 0,
+    targetLane: 2,
+    pickupDistanceM: 320,
+    dropoffDistanceM: 820,
+    targetDistanceM: 320,
     rewardNaira: DELIVERY_CONTRACTS[0].reward,
+    offerTimeRemaining: 0,
+    cooldownTimer: 2.2,
     dropZoneY: null,
+    handedOff: false,
     completed: false,
+    interactionType: 'NONE',
+    interactionProgress: 0,
   };
   private missionCount = 0;
 
@@ -760,8 +802,8 @@ export class AgberoGameEngine {
     this.rainDrops = [];
     for (let i = 0; i < 65; i++) {
       this.rainDrops.push({
-        x: Math.random() * ( LOGICAL_WIDTH + 400 ) - 200,
-        y: Math.random() * ( LOGICAL_HEIGHT + 800 ) - 400,
+        x: Math.random() * (LOGICAL_WIDTH + 400) - 200,
+        y: Math.random() * (LOGICAL_HEIGHT + 800) - 400,
         length: 25 + Math.random() * 35,
         speed: 950 + Math.random() * 450,
       });
@@ -832,7 +874,7 @@ export class AgberoGameEngine {
     this.bufferedLaneTimer = 0;
     this.brakeSpeedFactor = 1.0;
     this.missionCount = 0;
-    this.mission = this.createNextMission(750);
+    this.mission = this.createIdleMission(2.2);
     this.roadScrollOffset = 0;
     this.barrierScrollOffset = 0;
     this.asphaltGrainOffset = 0;
@@ -931,20 +973,101 @@ export class AgberoGameEngine {
     return true;
   }
 
-  private createNextMission(targetDistanceM: number): DeliveryMissionState {
+  private createIdleMission(cooldownSec: number): DeliveryMissionState {
+    const spec = DELIVERY_CONTRACTS[this.missionCount % DELIVERY_CONTRACTS.length];
+    return {
+      active: false,
+      phase: 'IDLE',
+      title: spec.title,
+      pickupName: spec.pickupName,
+      destination: spec.destination,
+      senderName: spec.senderName,
+      pickupLane: 2,
+      dropoffLane: 0,
+      targetLane: 2,
+      pickupDistanceM: 0,
+      dropoffDistanceM: 0,
+      targetDistanceM: 0,
+      rewardNaira: spec.reward,
+      offerTimeRemaining: 0,
+      cooldownTimer: cooldownSec,
+      dropZoneY: null,
+      handedOff: false,
+      completed: false,
+      interactionType: 'NONE',
+      interactionProgress: 0,
+    };
+  }
+
+  private createMissionOffer(): DeliveryMissionState {
     const spec = DELIVERY_CONTRACTS[this.missionCount % DELIVERY_CONTRACTS.length];
     this.missionCount += 1;
-    const lane = Math.floor(Math.random() * 3) as LaneIndex;
+    // Curb lanes (0 = Left Curb, 2 = Right Curb) so the Sender & Customer NPCs stand right on the sidewalk!
+    const pickupLane: LaneIndex = this.missionCount % 2 === 0 ? 0 : 2;
+    const dropoffLane: LaneIndex = pickupLane === 0 ? 2 : 0;
+    const baseDist = Math.round(this.distanceTraveled);
+    const pickupDist = baseDist + 260 + (this.missionCount % 3) * 45;
+    const dropoffDist = pickupDist + 460 + (this.missionCount % 2) * 80;
     return {
       active: true,
+      phase: 'OFFER',
       title: spec.title,
+      pickupName: spec.pickupName,
       destination: spec.destination,
-      targetLane: lane,
-      targetDistanceM,
-      rewardNaira: spec.reward + Math.min(400, (this.stageIndex - 1) * 120),
+      senderName: spec.senderName,
+      pickupLane,
+      dropoffLane,
+      targetLane: pickupLane,
+      pickupDistanceM: pickupDist,
+      dropoffDistanceM: dropoffDist,
+      targetDistanceM: pickupDist,
+      rewardNaira: spec.reward + Math.min(450, (this.stageIndex - 1) * 150),
+      offerTimeRemaining: 9.0,
+      cooldownTimer: 0,
       dropZoneY: null,
+      handedOff: false,
       completed: false,
+      interactionType: 'NONE',
+      interactionProgress: 0,
     };
+  }
+
+  public acceptMissionOffer() {
+    if (this.isGameOver || this.mission.phase !== 'OFFER') return;
+    const baseDist = Math.round(this.distanceTraveled);
+    const pickupDist = baseDist + 250;
+    const dropoffDist = pickupDist + 480;
+    this.mission.phase = 'PICKUP';
+    this.mission.pickupDistanceM = pickupDist;
+    this.mission.dropoffDistanceM = dropoffDist;
+    this.mission.targetLane = this.mission.pickupLane;
+    this.mission.targetDistanceM = pickupDist;
+    this.mission.dropZoneY = null;
+    this.mission.handedOff = false;
+    soundFX.playCoinPickup();
+    this.callouts.push({
+      id: this.nextCalloutId++,
+      text: `ACCEPTED! PICKUP AT ${this.mission.pickupName.toUpperCase()}`,
+      x: ROAD_CENTER_X,
+      y: this.player.y - 96,
+      color: '#38BDF8',
+      life: 1.45,
+    });
+    this.syncHUD(true);
+  }
+
+  public rejectMissionOffer() {
+    if (this.isGameOver || this.mission.phase !== 'OFFER') return;
+    this.mission = this.createIdleMission(6.5);
+    this.callouts.push({
+      id: this.nextCalloutId++,
+      text: 'ORDER DECLINED — WAITING FOR NEXT DISPATCH',
+      x: ROAD_CENTER_X,
+      y: this.player.y - 88,
+      color: '#94A3B8',
+      life: 1.15,
+    });
+    this.syncHUD(true);
   }
 
   public moveLane(direction: -1 | 1) {
@@ -1155,8 +1278,8 @@ export class AgberoGameEngine {
       this.boosterTimeRemaining > 0
         ? 1.65
         : this.player.slipstreamBoostTimer > 0
-        ? 1.35
-        : 1.0;
+          ? 1.35
+          : 1.0;
     const wheelieMultiplier = this.player.isWheelie ? 2.0 : 1.0;
 
     // Progressive Difficulty Scaling over Time & Distance (Smooth, forgiving ramp over 140s / 4,500m)
@@ -1193,10 +1316,15 @@ export class AgberoGameEngine {
     const effectiveMaxSpeed = this.maxScrollSpeed * activeBikeSpec.speedMult;
     const targetBaseSpeed =
       this.baseScrollSpeed + (effectiveMaxSpeed - this.baseScrollSpeed) * difficultyProgress;
-    // Smooth Brake / Slow-Down factor (0.62x while holding Brake so player can time tight traffic gaps!)
-    const targetBrake =
-      isActive && this.player.isBraking && this.boosterTimeRemaining <= 0 ? 0.62 : 1.0;
-    this.brakeSpeedFactor += (targetBrake - this.brakeSpeedFactor) * Math.min(1, 10 * safeDt);
+    // Smooth Brake / Slow-Down factor (halts smoothly to 0 during NPC Pickup/Drop-Off interaction!)
+    const isInteracting = this.mission.interactionType !== 'NONE';
+    const targetBrake = isInteracting
+      ? 0.0
+      : isActive && this.player.isBraking && this.boosterTimeRemaining <= 0
+      ? 0.62
+      : 1.0;
+    const brakeLerp = isInteracting ? 15 : 10;
+    this.brakeSpeedFactor += (targetBrake - this.brakeSpeedFactor) * Math.min(1, brakeLerp * safeDt);
     this.currentScrollSpeed = targetBaseSpeed * boostMultiplier * this.brakeSpeedFactor;
     this.currentWaveSpacing = 780 - difficultyProgress * 220;
 
@@ -1242,9 +1370,9 @@ export class AgberoGameEngine {
       // Update continuous 2-stroke Okada engine RPM pitch & 122 BPM Afrobeats percussion groove
       const liveSpeedKmh = Math.round(
         75 +
-          ((this.currentScrollSpeed - this.baseScrollSpeed) /
-            (this.maxScrollSpeed - this.baseScrollSpeed)) *
-            85
+        ((this.currentScrollSpeed - this.baseScrollSpeed) /
+          (this.maxScrollSpeed - this.baseScrollSpeed)) *
+        85
       );
       soundFX.updateEngineAndGroove(
         safeDt,
@@ -1311,52 +1439,150 @@ export class AgberoGameEngine {
       }
     }
 
-    // Live Delivery Drop-Off Mission Progression & Physical Drop-Off Zone Check
-    if (isActive && this.mission.active) {
-      if (
-        this.mission.dropZoneY === null &&
-        this.distanceTraveled >= this.mission.targetDistanceM - 85
-      ) {
-        // Spawn glowing 3D Drop-Off Zone far ahead on the horizon in mission.targetLane
-        this.mission.dropZoneY = -1420;
-        // Clear any obstacle right on top of the Drop-Off Zone so the player can always hit it cleanly
-        this.obstacles = this.obstacles.filter(
-          (o) => !(o.lane === this.mission.targetLane && o.y < -1050)
-        );
-      } else if (this.mission.dropZoneY !== null) {
-        this.mission.dropZoneY += frameScroll;
-        const zoneX = LANE_CENTERS[this.mission.targetLane];
+    // Live Interactive Dispatch System: IDLE -> OFFER (Accept/Reject) -> PICKUP (NPC Parcel Hand-Off) -> DROPOFF
+    if (isActive) {
+      if (this.mission.phase === 'IDLE') {
+        this.mission.cooldownTimer -= safeDt;
+        if (this.mission.cooldownTimer <= 0) {
+          this.mission = this.createMissionOffer();
+          soundFX.playCoinPickup();
+          this.syncHUD(true);
+        }
+      } else if (this.mission.phase === 'OFFER') {
+        this.mission.offerTimeRemaining -= safeDt;
+        if (this.mission.offerTimeRemaining <= 0) {
+          this.mission = this.createIdleMission(6.0);
+          this.syncHUD(true);
+        }
+      } else if (this.mission.phase === 'PICKUP' || this.mission.phase === 'DROPOFF') {
+        const isPickup = this.mission.phase === 'PICKUP';
         if (
-          !this.mission.completed &&
-          Math.abs(this.player.x - zoneX) < LANE_WIDTH * 0.48 &&
-          Math.abs(this.player.y - this.mission.dropZoneY) < 95
+          this.mission.dropZoneY === null &&
+          this.distanceTraveled >= this.mission.targetDistanceM - 85
         ) {
-          this.mission.completed = true;
-          this.cashEarned += this.mission.rewardNaira;
-          this.player.slipstreamBoostTimer = Math.max(this.player.slipstreamBoostTimer, 1.15);
-          soundFX.playCheckpointFanfare();
-          this.callouts.push({
-            id: this.nextCalloutId++,
-            text: `DELIVERED! ${this.mission.destination} +₦${this.mission.rewardNaira}`,
-            x: this.player.x,
-            y: this.player.y - 92,
-            color: '#F5C400',
-            life: 1.55,
-          });
-          this.mission = this.createNextMission(Math.round(this.distanceTraveled) + 880);
-          this.syncHUD(true);
-        } else if (this.mission.dropZoneY > LOGICAL_HEIGHT + 340) {
-          // Missed drop-off — queue the next Lagos delivery order
-          this.callouts.push({
-            id: this.nextCalloutId++,
-            text: `MISSED ${this.mission.destination} — NEXT ORDER!`,
-            x: ROAD_CENTER_X,
-            y: this.player.y - 88,
-            color: '#94A3B8',
-            life: 1.2,
-          });
-          this.mission = this.createNextMission(Math.round(this.distanceTraveled) + 820);
-          this.syncHUD(true);
+          // Spawn glowing 3D Pickup or Drop-Off Zone with NPC far ahead on the curb lane
+          this.mission.dropZoneY = -1420;
+          this.obstacles = this.obstacles.filter(
+            (o) => !(o.lane === this.mission.targetLane && o.y < -1000)
+          );
+        } else if (this.mission.dropZoneY !== null) {
+          if (this.mission.interactionType !== 'NONE') {
+            // Active 1.3s Stop-and-Handoff Interaction beside the Curb NPC!
+            this.mission.dropZoneY += (this.player.y - this.mission.dropZoneY) * Math.min(1, 12 * safeDt);
+            this.mission.interactionProgress = Math.min(
+              1,
+              this.mission.interactionProgress + safeDt / 1.3
+            );
+            // Keep rider 100% safe during the hand-off animation
+            this.gracePeriodSeconds = Math.max(this.gracePeriodSeconds, this.elapsedTime + 0.35);
+
+            if (this.mission.interactionProgress >= 1) {
+              if (this.mission.interactionType === 'PICKUP') {
+                this.mission.handedOff = true;
+                this.mission.phase = 'DROPOFF';
+                this.mission.targetLane = this.mission.dropoffLane;
+                this.mission.dropoffDistanceM = Math.round(this.distanceTraveled) + 460;
+                this.mission.targetDistanceM = this.mission.dropoffDistanceM;
+                this.mission.dropZoneY = null;
+                this.mission.interactionType = 'NONE';
+                this.mission.interactionProgress = 0;
+                this.player.slipstreamBoostTimer = Math.max(this.player.slipstreamBoostTimer, 0.85);
+                soundFX.playPowerUp('MAGNET');
+                this.callouts.push({
+                  id: this.nextCalloutId++,
+                  text: `PARCEL LOADED! HEAD TO ${this.mission.destination.toUpperCase()}!`,
+                  x: this.player.x,
+                  y: this.player.y - 98,
+                  color: '#38BDF8',
+                  life: 1.65,
+                });
+                this.syncHUD(true);
+              } else {
+                // Delivery Complete! Pay out Naira scaled by bike payout multiplier!
+                this.mission.completed = true;
+                const bikeSpec = BIKE_SKINS[this.saveData.selectedSkin] || BIKE_SKINS.RED_BOXER;
+                const payout = Math.round(this.mission.rewardNaira * bikeSpec.payoutMult);
+                this.cashEarned += payout;
+                this.player.slipstreamBoostTimer = Math.max(this.player.slipstreamBoostTimer, 1.25);
+                soundFX.playCheckpointFanfare();
+                this.callouts.push({
+                  id: this.nextCalloutId++,
+                  text: `DELIVERED TO ${this.mission.destination.toUpperCase()}! +₦${payout}`,
+                  x: this.player.x,
+                  y: this.player.y - 95,
+                  color: '#F5C400',
+                  life: 1.65,
+                });
+                this.mission = this.createIdleMission(5.0);
+                this.syncHUD(true);
+              }
+            }
+          } else {
+            this.mission.dropZoneY += frameScroll;
+            const zoneX = LANE_CENTERS[this.mission.targetLane];
+            const inZone =
+              Math.abs(this.player.x - zoneX) < LANE_WIDTH * 0.58 &&
+              Math.abs(this.player.y - this.mission.dropZoneY) < 112;
+
+            if (isPickup && !this.mission.handedOff && inZone) {
+              // Trigger Smooth Brake-to-Stop + NPC Parcel Hand-Off Animation!
+              this.mission.interactionType = 'PICKUP';
+              this.mission.interactionProgress = 0;
+              this.gracePeriodSeconds = Math.max(this.gracePeriodSeconds, this.elapsedTime + 1.8);
+              this.obstacles = this.obstacles.filter(
+                (o) => !(o.lane === this.mission.targetLane && Math.abs(o.y - this.player.y) < 340)
+              );
+              const pickupQuotes = [
+                'Abeg rush am! Hot order!',
+                'Handle am well o! Ride safe!',
+                'Customer dey wait! Sharp sharp!',
+              ];
+              this.speechBubbles.push({
+                id: this.nextSpeechId++,
+                text: `${this.mission.senderName}: "${pickupQuotes[this.missionCount % pickupQuotes.length]}"`,
+                x: zoneX + (this.mission.targetLane === 0 ? -70 : 70),
+                y: this.player.y - 115,
+                life: 1.5,
+              });
+              soundFX.playCoinPickup();
+              this.syncHUD(true);
+            } else if (!isPickup && !this.mission.completed && inZone) {
+              // Trigger Smooth Brake-to-Stop + Customer Drop-Off Hand-Off Animation!
+              this.mission.interactionType = 'DROPOFF';
+              this.mission.interactionProgress = 0;
+              this.gracePeriodSeconds = Math.max(this.gracePeriodSeconds, this.elapsedTime + 1.8);
+              this.obstacles = this.obstacles.filter(
+                (o) => !(o.lane === this.mission.targetLane && Math.abs(o.y - this.player.y) < 340)
+              );
+              const dropQuotes = [
+                'Sharp guy! God bless you!',
+                'Correct rider! Fast delivery!',
+                'You too much! Thanks bro!',
+              ];
+              this.speechBubbles.push({
+                id: this.nextSpeechId++,
+                text: `Customer: "${dropQuotes[this.missionCount % dropQuotes.length]}"`,
+                x: zoneX + (this.mission.targetLane === 0 ? -70 : 70),
+                y: this.player.y - 115,
+                life: 1.5,
+              });
+              soundFX.playCoinPickup();
+              this.syncHUD(true);
+            } else if (this.mission.dropZoneY > LOGICAL_HEIGHT + 340) {
+              this.callouts.push({
+                id: this.nextCalloutId++,
+                text: isPickup
+                  ? `MISSED PICKUP AT ${this.mission.pickupName.toUpperCase()}!`
+                  : `MISSED DROP-OFF AT ${this.mission.destination.toUpperCase()}!`,
+                x: ROAD_CENTER_X,
+                y: this.player.y - 88,
+                color: '#94A3B8',
+                life: 1.25,
+              });
+              this.mission = this.createIdleMission(4.8);
+              this.syncHUD(true);
+            }
+          }
         }
       }
     }
@@ -1439,8 +1665,8 @@ export class AgberoGameEngine {
             ? '#00F5D4'
             : '#38BDF8'
           : Math.random() > 0.35
-          ? '#FFB703'
-          : '#E5E5E5',
+            ? '#FFB703'
+            : '#E5E5E5',
       });
     }
 
@@ -1749,8 +1975,8 @@ export class AgberoGameEngine {
           text: this.player.isWheelie
             ? `WHEELIE SWERVE 2X! +₦${bonus}`
             : this.comboMultiplier > 1
-            ? `${this.comboMultiplier}X SHARP SWERVE! +₦${bonus}`
-            : `SHARP SWERVE! +₦${bonus}`,
+              ? `${this.comboMultiplier}X SHARP SWERVE! +₦${bonus}`
+              : `SHARP SWERVE! +₦${bonus}`,
           x: this.player.x,
           y: this.player.y - 68,
           color: this.player.isWheelie ? '#00F5D4' : '#FFCC00',
@@ -1816,7 +2042,7 @@ export class AgberoGameEngine {
       }
     }
 
-    if (this.elapsedTime - this.lastHudSyncTime >= 0.065) {
+    if (this.elapsedTime - this.lastHudSyncTime >= 0.125) {
       this.lastHudSyncTime = this.elapsedTime;
       this.syncHUD(false);
     }
@@ -2500,9 +2726,9 @@ export class AgberoGameEngine {
     );
     const speedKmh = Math.round(
       75 +
-        ((this.currentScrollSpeed - this.baseScrollSpeed) /
-          (this.maxScrollSpeed - this.baseScrollSpeed)) *
-          85
+      ((this.currentScrollSpeed - this.baseScrollSpeed) /
+        (this.maxScrollSpeed - this.baseScrollSpeed)) *
+      85
     );
     const stageDef = STAGES[(this.stageIndex - 1) % STAGES.length];
 
@@ -2522,12 +2748,30 @@ export class AgberoGameEngine {
       isWheelie: this.player.isWheelie,
       isBraking: this.player.isBraking,
       slipstreamProgress: Math.round(this.player.slipstreamProgress),
-      missionTitle: this.mission.active ? this.mission.title : null,
-      missionDistanceLeft: this.mission.active
-        ? Math.max(0, Math.round(this.mission.targetDistanceM - this.distanceTraveled))
-        : 0,
-      missionTargetLane: this.mission.active ? this.mission.targetLane : null,
+      missionPhase: this.mission.phase,
+      missionTitle: this.mission.phase !== 'IDLE' ? this.mission.title : null,
+      missionPickupName: this.mission.phase !== 'IDLE' ? this.mission.pickupName : null,
+      missionDestination: this.mission.phase !== 'IDLE' ? this.mission.destination : null,
+      missionSenderName: this.mission.phase !== 'IDLE' ? this.mission.senderName : null,
+      missionOfferTimer: Number(Math.max(0, this.mission.offerTimeRemaining).toFixed(1)),
+      missionDistanceLeft:
+        this.mission.phase === 'PICKUP' || this.mission.phase === 'DROPOFF'
+          ? Math.max(0, Math.round(this.mission.targetDistanceM - this.distanceTraveled))
+          : 0,
+      missionTargetLane:
+        this.mission.phase === 'PICKUP' || this.mission.phase === 'DROPOFF'
+          ? this.mission.targetLane
+          : null,
       missionReward: this.mission.rewardNaira,
+      playerLane: this.player.currentLane,
+      minimapTraffic: this.obstacles
+        .filter((o) => o.y < this.player.y + 40 && o.y > -1250)
+        .slice(0, 6)
+        .map((o) => ({
+          lane: o.lane,
+          normDist: Math.max(0, Math.min(1, (this.player.y - o.y) / 1450)),
+          isBus: o.type === 'DANFO' || o.type === 'BRT',
+        })),
       bossActive: this.bossDanfo.active && this.bossDanfo.timeRemaining > 0,
       bossTimeRemaining: Number(this.bossDanfo.timeRemaining.toFixed(1)),
       vipConvoyWarningLane:
@@ -2815,8 +3059,8 @@ export class AgberoGameEngine {
       stageMod === 0
         ? 'rgba(255, 140, 50, 0.14)'
         : stageMod === 1
-        ? 'rgba(168, 85, 247, 0.14)'
-        : 'rgba(56, 189, 248, 0.12)';
+          ? 'rgba(168, 85, 247, 0.14)'
+          : 'rgba(56, 189, 248, 0.12)';
     ctx.fillStyle = cloudColor;
     for (let cx = left - 160 + cloudDrift; cx < left + width + 160; cx += 280) {
       ctx.beginPath();
@@ -3544,8 +3788,8 @@ export class AgberoGameEngine {
       ctx.fillStyle = isBooster
         ? 'rgba(0, 245, 212, 0.22)'
         : isMagnet
-        ? 'rgba(168, 85, 247, 0.24)'
-        : 'rgba(56, 189, 248, 0.22)';
+          ? 'rgba(168, 85, 247, 0.24)'
+          : 'rgba(56, 189, 248, 0.22)';
       ctx.beginPath();
       ctx.arc(0, 0, pu.radius + 12, 0, Math.PI * 2);
       ctx.fill();
@@ -4903,8 +5147,8 @@ export class AgberoGameEngine {
       stageMod === 1
         ? 'rgba(0, 245, 212, 0.09)'
         : stageMod === 2
-        ? 'rgba(56, 189, 248, 0.08)'
-        : 'rgba(255, 180, 40, 0.09)';
+          ? 'rgba(56, 189, 248, 0.08)'
+          : 'rgba(255, 180, 40, 0.09)';
 
     for (let y = -450 + offset; y < 820; y += poleSpacing) {
       const pLeftLamp = this.project3D(ROAD_LEFT + 55, y);

@@ -49,10 +49,17 @@ const INITIAL_HUD: GameHUDData = {
   isWheelie: false,
   isBraking: false,
   slipstreamProgress: 0,
-  missionTitle: 'Hot Jollof → Yaba',
-  missionDistanceLeft: 750,
-  missionTargetLane: 1,
-  missionReward: 450,
+  missionPhase: 'IDLE',
+  missionTitle: null,
+  missionPickupName: null,
+  missionDestination: null,
+  missionSenderName: null,
+  missionOfferTimer: 0,
+  missionDistanceLeft: 0,
+  missionTargetLane: null,
+  missionReward: 550,
+  playerLane: 1,
+  minimapTraffic: [],
   bossActive: false,
   bossTimeRemaining: 0,
   vipConvoyWarningLane: null,
@@ -175,7 +182,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       if (overlay) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const isMobileViewport =
+          window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 820;
+        const dpr = Math.min(window.devicePixelRatio || 1, isMobileViewport ? 1 : 1.25);
         const targetW = Math.round(cssW * dpr);
         const targetH = Math.round(cssH * dpr);
         if (overlay.width !== targetW || overlay.height !== targetH) {
@@ -301,6 +310,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       ) {
         e.preventDefault();
         engine.triggerHornBlast();
+      } else if (
+        (e.key === 'y' || e.key === 'Y' || e.key === 'Enter') &&
+        !engine.isGameOver &&
+        engine.mission.phase === 'OFFER'
+      ) {
+        e.preventDefault();
+        engine.acceptMissionOffer();
+      } else if (
+        (e.key === 'n' || e.key === 'N' || e.key === 'x' || e.key === 'X') &&
+        !engine.isGameOver &&
+        engine.mission.phase === 'OFFER'
+      ) {
+        e.preventDefault();
+        engine.rejectMissionOffer();
       } else if (
         (e.key === 'Enter' || e.key === ' ') &&
         engine.isGameOver &&
@@ -447,38 +470,116 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           isActive && !isLobby ? 'opacity-100' : 'opacity-0'
         }`}
       >
-        {/* TOP-LEFT: Minimal GTA Active Delivery Order Tracker */}
-        {hud.missionTitle && !hud.isGameOver && (
-          <div className="absolute top-[max(0.85rem,env(safe-area-inset-top))] left-4 sm:top-6 sm:left-7 bg-[#111114]/75 backdrop-blur-md border border-white/12 rounded-xl px-3 py-2 max-w-[205px] sm:max-w-[240px] shadow-lg">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[9px] font-semibold uppercase tracking-widest text-white/50">
-                Active Delivery
-              </span>
-              <span className="font-mono text-[10px] font-bold text-[#F5C400]">
-                +₦{hud.missionReward}
-              </span>
-            </div>
-            <div className="text-xs font-semibold text-white truncate mt-0.5">
-              {hud.missionTitle}
-            </div>
-            <div className="flex items-center justify-between mt-1 text-[10px] font-mono">
-              <span className="text-white/60 tabular-nums">
-                {hud.missionDistanceLeft > 0
-                  ? `${hud.missionDistanceLeft}m ahead`
-                  : 'DROP ZONE AHEAD'}
-              </span>
-              {hud.missionDistanceLeft <= 135 && hud.missionTargetLane !== null && (
-                <span className="text-[#F5C400] font-bold animate-pulse">
-                  {hud.missionTargetLane === 0
-                    ? 'LEFT LANE'
-                    : hud.missionTargetLane === 1
-                    ? 'CENTER LANE'
-                    : 'RIGHT LANE'}
+        {/* TOP-LEFT: Ultra-Clean Compact Dispatch Request Card & Active Objective Pill */}
+        {!hud.isGameOver && hud.missionPhase === 'OFFER' && hud.missionTitle && (
+          <div className="pointer-events-auto absolute top-[max(0.85rem,env(safe-area-inset-top))] left-4 sm:top-6 sm:left-7 bg-[#0A0B10]/94 border border-white/12 rounded-2xl w-[236px] sm:w-[272px] shadow-[0_12px_32px_rgba(0,0,0,0.65)] overflow-hidden">
+            <div className="px-3.5 pt-3 pb-2.5">
+              {/* Row 1: Order Title + Payout & Timer */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[9px] font-semibold uppercase tracking-[0.16em] text-white/45 leading-none">
+                    New Order • {Math.ceil(hud.missionOfferTimer)}s
+                  </div>
+                  <div className="text-[13px] sm:text-sm font-bold text-white truncate mt-1 leading-tight">
+                    {hud.missionTitle}
+                  </div>
+                </div>
+                <span className="shrink-0 font-mono text-xs font-black text-[#F5C400] bg-[#F5C400]/12 px-2 py-1 rounded-lg">
+                  +₦{hud.missionReward}
                 </span>
-              )}
+              </div>
+
+              {/* Row 2: Clean Single-Line Route Summary (Pickup -> Drop-Off) */}
+              <div className="flex items-center gap-1.5 mt-2 px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.06] text-[11px]">
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
+                <span className="text-white/85 font-medium truncate">{hud.missionPickupName}</span>
+                <span className="text-white/35 shrink-0">→</span>
+                <span className="text-white/85 font-medium truncate">{hud.missionDestination}</span>
+              </div>
+
+              {/* Row 3: Sleek Compact Actions */}
+              <div className="grid grid-cols-2 gap-2 mt-2.5">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    engineRef.current?.rejectMissionOffer();
+                  }}
+                  className="py-1.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] text-white/70 hover:text-white font-semibold text-[11px] transition-colors cursor-pointer"
+                >
+                  Decline
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    engineRef.current?.acceptMissionOffer();
+                  }}
+                  className="py-1.5 rounded-lg bg-[#F5C400] hover:bg-[#ffd538] text-neutral-950 font-bold text-[11px] transition-colors cursor-pointer"
+                >
+                  Accept
+                </button>
+              </div>
+            </div>
+
+            {/* Hairline Countdown Bar */}
+            <div className="w-full h-[2.5px] bg-white/[0.07]">
+              <div
+                className="h-full bg-[#F5C400] transition-all duration-100"
+                style={{ width: `${Math.min(100, (hud.missionOfferTimer / 9) * 100)}%` }}
+              />
             </div>
           </div>
         )}
+
+        {!hud.isGameOver &&
+          (hud.missionPhase === 'PICKUP' || hud.missionPhase === 'DROPOFF') &&
+          hud.missionTitle && (
+            <div className="absolute top-[max(0.85rem,env(safe-area-inset-top))] left-4 sm:top-6 sm:left-7 bg-[#0A0B10]/92 border border-white/12 rounded-xl px-3 py-2 max-w-[228px] sm:max-w-[260px] shadow-xl">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      hud.missionPhase === 'PICKUP' ? 'bg-sky-400' : 'bg-[#F5C400]'
+                    }`}
+                  />
+                  <span
+                    className={`text-[9px] font-bold uppercase tracking-[0.14em] ${
+                      hud.missionPhase === 'PICKUP' ? 'text-sky-400' : 'text-[#F5C400]'
+                    }`}
+                  >
+                    {hud.missionPhase === 'PICKUP' ? 'Pickup Parcel' : 'Drop-Off'}
+                  </span>
+                </div>
+                <span className="font-mono text-[10px] font-bold text-[#F5C400]">
+                  +₦{hud.missionReward}
+                </span>
+              </div>
+              <div className="text-xs font-semibold text-white truncate mt-0.5">
+                {hud.missionPhase === 'PICKUP' ? hud.missionPickupName : hud.missionDestination}
+              </div>
+              <div className="flex items-center justify-between mt-1 text-[10px] font-mono">
+                <span className="text-white/55 tabular-nums">
+                  {hud.missionDistanceLeft > 0
+                    ? `${hud.missionDistanceLeft}m ahead`
+                    : 'ARRIVING'}
+                </span>
+                {hud.missionDistanceLeft <= 160 && hud.missionTargetLane !== null && (
+                  <span
+                    className={`font-bold ${
+                      hud.missionPhase === 'PICKUP' ? 'text-sky-400' : 'text-[#F5C400]'
+                    }`}
+                  >
+                    {hud.missionTargetLane === 0
+                      ? '← LEFT'
+                      : hud.missionTargetLane === 1
+                      ? 'CENTER'
+                      : 'RIGHT →'}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
         {/* TOP-RIGHT: Classic GTA Cash Readout, Combo Badge, District Name & Audio Mute */}
         <div className="absolute top-[max(0.85rem,env(safe-area-inset-top))] right-4 sm:top-6 sm:right-7 flex flex-col items-end gap-1">
@@ -548,7 +649,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 className={`pointer-events-auto px-3 py-2 rounded-xl font-semibold text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer border ${
                   hud.isWheelie
                     ? 'bg-[#F5C400] text-neutral-950 border-[#F5C400] scale-95'
-                    : 'bg-[#111114]/75 hover:bg-[#111114]/90 text-white/90 border-white/15 backdrop-blur-md'
+                    : 'bg-[#0B0C12]/88 hover:bg-[#141620] text-white/90 border-white/15'
                 }`}
               >
                 <Flame
@@ -573,23 +674,134 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 className={`pointer-events-auto px-3 py-2 rounded-xl font-semibold text-xs uppercase tracking-wider transition-all cursor-pointer border ${
                   hud.isBraking
                     ? 'bg-white text-neutral-950 border-white scale-95'
-                    : 'bg-[#111114]/75 hover:bg-[#111114]/90 text-white/80 border-white/15 backdrop-blur-md'
+                    : 'bg-[#0B0C12]/88 hover:bg-[#141620] text-white/80 border-white/15'
                 }`}
               >
                 Brake
               </button>
             </div>
 
-            {/* GTA Mini-Route & Armor/Power-Up Bar Stack */}
-            <div className="w-[158px] sm:w-[196px] bg-[#111114]/78 backdrop-blur-md border border-white/12 rounded-xl p-2.5 shadow-xl">
-              <div className="flex items-baseline justify-between">
-                <span className="font-mono font-bold text-sm sm:text-base text-white tabular-nums">
-                  {hud.distanceTraveled.toLocaleString()}m
-                </span>
-                <span className="font-mono text-[10px] text-white/50 tabular-nums">
-                  {hud.distanceRemaining.toLocaleString()}m left
-                </span>
+            {/* Crisp GTA / Waze-Style Vector SVG Lagos Street GPS Mini-Map */}
+            <div className="w-[172px] sm:w-[210px] bg-[#0A0B10]/94 border border-white/14 rounded-2xl overflow-hidden shadow-[0_12px_32px_rgba(0,0,0,0.65)]">
+              <div className="relative w-full h-[106px] sm:h-[118px] bg-[#0E1118]">
+                <svg
+                  viewBox="0 0 200 116"
+                  className="w-full h-full block"
+                  aria-label="Lagos Live GPS Map"
+                >
+                  {/* City Map Ground & Lagoon Tint (Stage 2) */}
+                  <rect width="200" height="116" fill={hud.stageIndex % 3 === 2 ? '#0B1826' : '#0E1118'} />
+
+                  {/* Stylized Lagos Side-Streets & City Blocks flanking the Expressway */}
+                  <g fill="#171B26" stroke="#1E2433" strokeWidth="1">
+                    <rect x="6" y="8" width="38" height="22" rx="3" />
+                    <rect x="10" y="38" width="34" height="26" rx="3" />
+                    <rect x="4" y="72" width="40" height="34" rx="3" />
+                    <rect x="156" y="6" width="38" height="28" rx="3" />
+                    <rect x="156" y="42" width="34" height="24" rx="3" />
+                    <rect x="156" y="74" width="38" height="32" rx="3" />
+                  </g>
+
+                  {/* Side Feeder Streets */}
+                  <g stroke="#22283A" strokeWidth="4">
+                    <line x1="0" y1="34" x2="52" y2="34" />
+                    <line x1="0" y1="68" x2="52" y2="68" />
+                    <line x1="148" y1="38" x2="200" y2="38" />
+                    <line x1="148" y1="70" x2="200" y2="70" />
+                  </g>
+
+                  {/* 3-Lane Lagos Expressway Corridor */}
+                  <rect x="52" y="0" width="96" height="116" fill="#1D2230" />
+                  {/* Warm Shoulder Lines */}
+                  <line x1="54" y1="0" x2="54" y2="116" stroke="#F5C400" strokeOpacity="0.55" strokeWidth="1.5" />
+                  <line x1="146" y1="0" x2="146" y2="116" stroke="#F5C400" strokeOpacity="0.55" strokeWidth="1.5" />
+                  {/* Dashed Lane Dividers */}
+                  <line x1="84" y1="0" x2="84" y2="116" stroke="#FFFFFF" strokeOpacity="0.2" strokeWidth="1" strokeDasharray="5 5" />
+                  <line x1="116" y1="0" x2="116" y2="116" stroke="#FFFFFF" strokeOpacity="0.2" strokeWidth="1" strokeDasharray="5 5" />
+
+                  {/* Live Curved GPS Route Line from Player Bike to Active Pickup/Drop-Off Pin */}
+                  {(hud.missionPhase === 'PICKUP' || hud.missionPhase === 'DROPOFF') &&
+                    hud.missionTargetLane !== null && (() => {
+                      const px = 68 + hud.playerLane * 32;
+                      const tx = 68 + hud.missionTargetLane * 32;
+                      const ty = Math.max(18, Math.min(82, 92 - (hud.missionDistanceLeft / 450) * 72));
+                      const routeColor = hud.missionPhase === 'PICKUP' ? '#38BDF8' : '#F5C400';
+                      return (
+                        <g>
+                          <path
+                            d={`M ${px} 96 C ${px} ${(96 + ty) / 2}, ${tx} ${(96 + ty) / 2}, ${tx} ${ty}`}
+                            fill="none"
+                            stroke={routeColor}
+                            strokeWidth="3"
+                            strokeLinecap="round"
+                            strokeOpacity="0.85"
+                          />
+                          {/* Target Map Pin */}
+                          <circle cx={tx} cy={ty} r="9" fill={routeColor} fillOpacity="0.2" />
+                          <circle cx={tx} cy={ty} r="5.5" fill={routeColor} stroke="#0A0B10" strokeWidth="1.5" />
+                        </g>
+                      );
+                    })()}
+
+                  {/* Nearby Traffic Vehicles */}
+                  {hud.minimapTraffic.map((t, idx) => {
+                    const vx = 68 + t.lane * 32;
+                    const vy = 92 - t.normDist * 78;
+                    return (
+                      <rect
+                        key={idx}
+                        x={vx - (t.isBus ? 4.5 : 3.5)}
+                        y={vy - (t.isBus ? 7 : 5)}
+                        width={t.isBus ? 9 : 7}
+                        height={t.isBus ? 14 : 10}
+                        rx="2"
+                        fill={t.isBus ? '#F59E0B' : '#CBD5E1'}
+                        fillOpacity={t.isBus ? 0.9 : 0.72}
+                      />
+                    );
+                  })}
+
+                  {/* Player Bike Radar Pulse + Navigation Arrow */}
+                  {(() => {
+                    const px = 68 + hud.playerLane * 32;
+                    return (
+                      <g transform={`translate(${px}, 96)`}>
+                        <circle r="11" fill="#F5C400" fillOpacity="0.14" />
+                        <polygon points="0,-8 6,6 0,3 -6,6" fill="#F5C400" stroke="#0A0B10" strokeWidth="1.2" />
+                      </g>
+                    );
+                  })()}
+                </svg>
+
+                {/* Minimal Floating Compass & Live Target Pill */}
+                <div className="absolute top-1.5 left-2 right-2 flex items-center justify-between pointer-events-none">
+                  <span className="px-1.5 py-0.5 rounded bg-[#0A0B10]/85 border border-white/10 font-mono text-[8px] font-bold text-white/70">
+                    N
+                  </span>
+                  {(hud.missionPhase === 'PICKUP' || hud.missionPhase === 'DROPOFF') && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded bg-[#0A0B10]/85 border font-mono text-[8px] font-bold ${
+                        hud.missionPhase === 'PICKUP'
+                          ? 'border-sky-400/40 text-sky-400'
+                          : 'border-[#F5C400]/40 text-[#F5C400]'
+                      }`}
+                    >
+                      {hud.missionPhase === 'PICKUP' ? 'PICKUP' : 'DROP'} • {hud.missionDistanceLeft}m
+                    </span>
+                  )}
+                </div>
               </div>
+
+              {/* Compact Footer: Distance & Stage Progress Strip */}
+              <div className="px-2.5 py-2 border-t border-white/10">
+                <div className="flex items-baseline justify-between">
+                  <span className="font-mono font-bold text-xs sm:text-sm text-white tabular-nums">
+                    {hud.distanceTraveled.toLocaleString()}m
+                  </span>
+                  <span className="font-mono text-[9px] text-white/50 tabular-nums">
+                    {hud.distanceRemaining.toLocaleString()}m left
+                  </span>
+                </div>
 
               {/* Stage Route Progress Strip */}
               <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden mt-1.5">
@@ -653,6 +865,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   )}
                 </div>
               )}
+              </div>
             </div>
           </div>
         )}
@@ -668,7 +881,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               className={`pointer-events-auto relative overflow-hidden px-3.5 py-2 rounded-xl font-semibold text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer border ${
                 hud.hornCharge >= 100
                   ? 'bg-[#F5C400] hover:bg-[#FFD01A] text-neutral-950 border-[#F5C400]'
-                  : 'bg-[#111114]/75 text-white/45 border-white/10 backdrop-blur-md cursor-not-allowed'
+                  : 'bg-[#0B0C12]/88 text-white/45 border-white/10 cursor-not-allowed'
               }`}
             >
               {hud.hornCharge < 100 && (
@@ -684,7 +897,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             </button>
 
             {/* GTA 6 Digital Speedometer & 12-Segment RPM Velocity Strip */}
-            <div className="flex flex-col items-end bg-[#111114]/72 backdrop-blur-md border border-white/12 rounded-xl px-3.5 py-2 shadow-xl min-w-[124px] sm:min-w-[148px]">
+            <div className="flex flex-col items-end bg-[#0B0C12]/90 border border-white/12 rounded-xl px-3.5 py-2 shadow-xl min-w-[124px] sm:min-w-[148px]">
               <div className="flex items-baseline gap-1.5">
                 <span className="font-mono font-black italic text-3xl sm:text-4xl leading-none text-white tabular-nums tracking-tighter">
                   {hud.speedKmh}

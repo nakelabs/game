@@ -1,0 +1,43 @@
+{
+  "bike": {
+    "file": "bike.glb",
+    "enabled": false,
+    "rotationY": 3.14159,
+    "scaleMultiplier": 1.0
+  },
+  "brt": {
+    "file": "brt.glb",
+    "enabled": true,
+    "rotationY": 0,
+    "scaleMultiplier": 1.0,
+    "autoAlignLengthToZ": true
+  },
+  "danfo": {
+    "file": "danfo.glb",
+    "enabled": true,
+    "rotationY": 2.5707,
+    "scaleMultiplier": 1.0,
+    "autoAlignLengthToZ": false
+  },
+  "keke": {
+    "file": "keke.glb",
+    "enabled": true,
+    "rotationY": 0,
+    "scaleMultiplier": 1.0,
+    "autoAlignLengthToZ": true
+  },
+  "taxi": {
+    "file": "taxi.glb",
+    "enabled": true,
+    "rotationY": 0,
+    "scaleMultiplier": 1.0,
+    "autoAlignLengthToZ": true
+  },
+  "vip_suv": {
+    "file": "vip_suv.glb",
+    "enabled": true,
+    "rotationY": 0,
+    "scaleMultiplier": 1.0,
+    "autoAlignLengthToZ": false
+  }
+}

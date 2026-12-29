@@ -8,6 +8,7 @@ import {
 } from './gameEngine';
 import { BIKE_SKINS } from './storage';
 import { BikeSkinId, ObstacleType, PowerUpType } from './types';
+import { AgberoModelLoader, ModelSlotId } from './modelLoader';
 
 // Scale factor converting 2D logical highway pixels (560px road width) to 3D meters (11.2m 3-lane bridge)
 const WORLD_SCALE = 0.02;
@@ -49,6 +50,11 @@ export class AgberoRenderer3D {
   private sidewalkTex: THREE.CanvasTexture;
   private shopfrontTex: THREE.Texture;
   private apartmentTex: THREE.Texture;
+  private plazaTex: THREE.Texture;
+  private townhouseTex: THREE.Texture;
+  private containerTex: THREE.Texture;
+  private weatheredPlasterTex: THREE.CanvasTexture;
+  private lampGlowTex: THREE.CanvasTexture;
   private ghanaBagTex: THREE.CanvasTexture;
   private danfoRearTex: THREE.Texture;
   private danfoSideTex: THREE.Texture;
@@ -57,9 +63,21 @@ export class AgberoRenderer3D {
   private bikePhotoSkins: Partial<Record<BikeSkinId, THREE.CanvasTexture>> = {};
   private bikePhotoCardMesh!: THREE.Mesh;
   private bikeProceduralSubgroup!: THREE.Group;
+  private bikeGlbGroup: THREE.Group | null = null;
+  private modelLoader: AgberoModelLoader;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private lobbyOrbitAngle = 0;
   private animClock = 0;
   private danfoPoolCount = 0;
+
+  // Mobile / Low-Power Hardware Detection & Adaptive Dynamic Resolution Governor
+  private isMobile: boolean;
+  private currentDpr: number;
+  private maxDpr: number;
+  private minDpr: number;
+  private fpsFrameAcc = 0;
+  private fpsTimeAcc = 0;
+  private lastStageMod = -1;
 
   // Dynamic Highway & Sidewalk Ribbon Geometry (supports live 3D roadCurve + roadCrest!)
   private roadRibbonGeo: THREE.BufferGeometry;
@@ -127,6 +145,7 @@ export class AgberoRenderer3D {
   private bikeBrakeLight!: THREE.PointLight;
   private rearWheelMesh!: THREE.Mesh;
   private frontWheelMesh!: THREE.Mesh;
+  private photoRearTireMesh!: THREE.Mesh;
   private flameLeftMesh!: THREE.Mesh;
   private flameRightMesh!: THREE.Mesh;
   private shieldSphereMesh!: THREE.Mesh;
@@ -152,6 +171,13 @@ export class AgberoRenderer3D {
   }> = [];
   private dropZoneGroup!: THREE.Group;
   private dropZoneMat!: THREE.MeshBasicMaterial;
+  private dropZonePillarMat!: THREE.MeshBasicMaterial;
+  private dropZoneBeaconMesh!: THREE.Mesh;
+  private dispatchNpcGroup!: THREE.Group;
+  private dispatchNpcLeftArm!: THREE.Object3D;
+  private dispatchNpcRightArm!: THREE.Object3D;
+  private dispatchParcelMesh!: THREE.Mesh;
+  private flyingParcelMesh!: THREE.Mesh;
 
   // Entity Pools (Zero GC stutter at 60fps!)
   private obstaclePool: PooledObstacleMesh[] = [];
@@ -182,21 +208,60 @@ export class AgberoRenderer3D {
   private dummyMatrix = new THREE.Object3D();
   private rainLines: THREE.LineSegments;
 
-  // Shared Geometries & Materials
-  private wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 18);
+  // Shared Realistic Human NPC Geometries & Materials (Zero per-NPC GPU buffer/shader duplication!)
+  private wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 16);
+  private pedLegGeo = new THREE.CylinderGeometry(0.068, 0.048, 0.68, 8);
+  private pedShoeGeo = new THREE.BoxGeometry(0.095, 0.068, 0.19);
+  private pedSoleGeo = new THREE.BoxGeometry(0.1, 0.022, 0.2);
+  private pedTorsoGeo = new THREE.CylinderGeometry(0.175, 0.138, 0.48, 10);
+  private pedShoulderGeo = new THREE.SphereGeometry(0.175, 10, 8);
+  private pedBeltGeo = new THREE.CylinderGeometry(0.146, 0.148, 0.07, 10);
+  private pedNeckGeo = new THREE.CylinderGeometry(0.045, 0.054, 0.1, 8);
+  private pedSleeveGeo = new THREE.CylinderGeometry(0.054, 0.046, 0.2, 8);
+  private pedForearmGeo = new THREE.CylinderGeometry(0.04, 0.033, 0.27, 8);
+  private pedHandGeo = new THREE.SphereGeometry(0.04, 7, 6);
+  private pedHeadGeo = new THREE.SphereGeometry(0.118, 12, 10);
+  private pedHairGeo = new THREE.SphereGeometry(0.126, 10, 8);
+  private pedShadowGeo = new THREE.CircleGeometry(0.28, 10).rotateX(-Math.PI / 2);
+  private pedHairMat = new THREE.MeshStandardMaterial({ color: '#140F0E', roughness: 0.92 });
+  private pedShoeMat = new THREE.MeshStandardMaterial({ color: '#18181D', roughness: 0.72 });
+  private pedSoleMat = new THREE.MeshStandardMaterial({ color: '#E2E8F0', roughness: 0.8 });
+  private pedBeltMat = new THREE.MeshStandardMaterial({ color: '#271C16', roughness: 0.65 });
+  private pedShadowMat = new THREE.MeshBasicMaterial({
+    color: '#060509',
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+  private pedGeleMats = ['#D97706', '#BE123C', '#1D4ED8', '#047857'].map(
+    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.65 })
+  );
+  private pedFaceMats: THREE.MeshStandardMaterial[] = [];
+  private pedSkinMats: THREE.MeshStandardMaterial[] = [];
   private danfoRearCanvasTex: THREE.CanvasTexture;
   private kekeRearCanvasTex: THREE.CanvasTexture;
 
   constructor(canvas: HTMLCanvasElement) {
+    this.isMobile =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches ||
+        /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        window.innerWidth < 820);
+
+    this.maxDpr = this.isMobile ? 1.15 : 1.35;
+    this.minDpr = this.isMobile ? 0.7 : 0.95;
+    this.currentDpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
+
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: false,
       powerPreference: 'high-performance',
       alpha: false,
+      stencil: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setPixelRatio(this.currentDpr);
+    // Ground contact shadows (aoShadow / contactShadow) handle vehicle & bike grounding cleanly at 1/2 GPU cost
+    this.renderer.shadowMap.enabled = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -240,10 +305,18 @@ export class AgberoRenderer3D {
     this.sidewalkTex = this.createSidewalkGroundTexture();
     this.ghanaBagTex = this.createGhanaMustGoTexture();
 
+    const maxAniso = Math.min(
+      this.isMobile ? 2 : 4,
+      this.renderer.capabilities.getMaxAnisotropy()
+    );
+
+    this.weatheredPlasterTex = this.createWeatheredPlasterTexture();
+    this.lampGlowTex = this.createLampGlowTexture();
+
     this.shopfrontTex = this.createProceduralShopfrontFallback();
     loader.load('./assets/lagos_shopfront.jpg', (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      tex.anisotropy = maxAniso;
       this.shopfrontTex = tex;
       this.refreshFacadeTextures();
     });
@@ -253,8 +326,32 @@ export class AgberoRenderer3D {
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.ClampToEdgeWrapping;
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      tex.anisotropy = maxAniso;
       this.apartmentTex = tex;
+      this.refreshFacadeTextures();
+    });
+
+    this.plazaTex = this.apartmentTex;
+    loader.load('./assets/lagos_plaza.jpg', (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = maxAniso;
+      this.plazaTex = tex;
+      this.refreshFacadeTextures();
+    });
+
+    this.townhouseTex = this.apartmentTex;
+    loader.load('./assets/lagos_townhouse.jpg', (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = maxAniso;
+      this.townhouseTex = tex;
+      this.refreshFacadeTextures();
+    });
+
+    this.containerTex = this.shopfrontTex;
+    loader.load('./assets/lagos_container.jpg', (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = maxAniso;
+      this.containerTex = tex;
       this.refreshFacadeTextures();
     });
 
@@ -327,9 +424,7 @@ export class AgberoRenderer3D {
 
     this.sunLight = new THREE.DirectionalLight('#FFAE42', 2.45);
     this.sunLight.position.set(-16, 18, -36);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 1024;
-    this.sunLight.shadow.mapSize.height = 1024;
+    this.sunLight.castShadow = false;
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 95;
     this.sunLight.shadow.camera.left = -14;
@@ -347,7 +442,7 @@ export class AgberoRenderer3D {
       uSunColor: { value: new THREE.Color('#FFF6D6') },
       uSunPos: { value: new THREE.Vector3(0, 13, -180) },
     };
-    const skyGeo = new THREE.SphereGeometry(260, 32, 20);
+    const skyGeo = new THREE.SphereGeometry(185, 32, 20);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -559,8 +654,114 @@ export class AgberoRenderer3D {
     // 10. Overhead Lagos Pedestrian Footbridge (with walking commuters) & 3D Delivery Drop-Off Zone
     this.initFootbridgeAndDropZone();
 
-    // 11. Pre-Warm 3D Obstacle & Pickup Pools + Compile GPU Shaders Upfront (Zero mid-run frame drops!)
+    // 11. Real-Time Lagos Sunset IBL Environment Map Reflections (PMREMGenerator)
+    this.initSkyEnvironmentReflections();
+
+    // 12. Studio `.glb` 3D Model Pipeline (Auto-loads & normalizes any enabled models in public/models/models.json)
+    this.modelLoader = new AgberoModelLoader();
+    this.modelLoader.loadManifest((slot) => this.applyLoadedGlbSlot(slot));
+
+    // 13. Pre-Warm 3D Obstacle & Pickup Pools + Compile GPU Shaders Upfront (Zero mid-run frame drops!)
     this.prewarmPools();
+  }
+
+  private initSkyEnvironmentReflections() {
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const envScene = new THREE.Scene();
+      const envGeo = new THREE.SphereGeometry(20, 16, 12);
+      const envMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        uniforms: {
+          uTop: { value: new THREE.Color('#2A1230') },
+          uMid: { value: new THREE.Color('#C45565') },
+          uHoriz: { value: new THREE.Color('#FFA85C') },
+          uGround: { value: new THREE.Color('#1B1622') },
+        },
+        vertexShader: `
+          varying vec3 vPos;
+          void main() {
+            vPos = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uTop;
+          uniform vec3 uMid;
+          uniform vec3 uHoriz;
+          uniform vec3 uGround;
+          varying vec3 vPos;
+          void main() {
+            float y = vPos.y;
+            vec3 col = y < 0.0
+              ? mix(uHoriz, uGround, clamp(-y * 2.5, 0.0, 1.0))
+              : mix(uHoriz, mix(uMid, uTop, smoothstep(0.2, 0.9, y)), smoothstep(0.0, 0.45, y));
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      });
+      envScene.add(new THREE.Mesh(envGeo, envMat));
+      this.envRenderTarget = pmrem.fromScene(envScene, 0.04);
+      this.scene.environment = this.envRenderTarget.texture;
+      envGeo.dispose();
+      envMat.dispose();
+      pmrem.dispose();
+    } catch {
+      // Ignore if WebGL PMREM unsupported on legacy device
+    }
+  }
+
+  private applyLoadedGlbSlot(slot: ModelSlotId) {
+    if (slot === 'bike') {
+      const glbBike = this.modelLoader.cloneModel('bike');
+      if (glbBike && this.bikeBodyGroup) {
+        if (this.bikeGlbGroup) {
+          this.bikeBodyGroup.remove(this.bikeGlbGroup);
+        }
+        this.bikeGlbGroup = glbBike;
+        this.bikeBodyGroup.add(glbBike);
+        if (this.bikePhotoCardMesh) this.bikePhotoCardMesh.visible = false;
+        if (this.bikeProceduralSubgroup) this.bikeProceduralSubgroup.visible = false;
+      }
+      return;
+    }
+
+    if (slot === 'vip_suv') {
+      const glbSuv = this.modelLoader.cloneModel('vip_suv');
+      if (glbSuv && this.vipSuvGroup) {
+        while (this.vipSuvGroup.children.length > 0) {
+          this.vipSuvGroup.remove(this.vipSuvGroup.children[0]);
+        }
+        this.vipSuvGroup.add(glbSuv);
+        if (this.vipSirenRed) this.vipSuvGroup.add(this.vipSirenRed);
+        if (this.vipSirenBlue) this.vipSuvGroup.add(this.vipSirenBlue);
+        if (this.vipSirenLight) this.vipSuvGroup.add(this.vipSirenLight);
+      }
+      return;
+    }
+
+    const slotToObs: Partial<Record<ModelSlotId, ObstacleType>> = {
+      danfo: 'DANFO',
+      keke: 'KEKE',
+      brt: 'BRT',
+      taxi: 'TAXI',
+    };
+    const obsType = slotToObs[slot];
+    if (!obsType) return;
+
+    // Hot-swap all existing pooled meshes of this vehicle type to the loaded studio `.glb`!
+    for (const item of this.obstaclePool) {
+      if (item.type === obsType) {
+        const cloned = this.modelLoader.cloneModel(slot);
+        if (!cloned) continue;
+        while (item.group.children.length > 0) {
+          item.group.remove(item.group.children[0]);
+        }
+        item.group.add(cloned);
+        if (item.blinkerLeft) item.group.add(item.blinkerLeft);
+        if (item.blinkerRight) item.group.add(item.blinkerRight);
+      }
+    }
   }
 
   private prewarmPools() {
@@ -634,10 +835,37 @@ export class AgberoRenderer3D {
       (engine.boosterTimeRemaining > 0 || engine.player.slipstreamBoostTimer > 0);
     const stageMod = (engine.stageIndex - 1) % 3;
 
-    // 1. Update Stage Atmosphere, Sky Shader & Wetness Roughness
-    this.updateStageLighting(stageMod, engine);
+    // 1. Live Adaptive FPS Governor (keeps phones & integrated-GPU laptops locked smooth)
+    this.fpsTimeAcc += safeDt;
+    this.fpsFrameAcc += 1;
+    if (this.fpsTimeAcc >= 1.6) {
+      const avgFrameMs = (this.fpsTimeAcc / Math.max(1, this.fpsFrameAcc)) * 1000;
+      if (avgFrameMs > 24 && this.currentDpr > this.minDpr) {
+        this.currentDpr = Math.max(this.minDpr, Number((this.currentDpr - 0.15).toFixed(2)));
+        this.renderer.setPixelRatio(this.currentDpr);
+      } else if (avgFrameMs > 30 && this.renderer.shadowMap.enabled) {
+        // Every vehicle keeps its crisp 2-triangle ground contact shadow even without dynamic shadow maps
+        this.renderer.shadowMap.enabled = false;
+        this.sunLight.castShadow = false;
+      } else if (avgFrameMs < 17.2 && this.currentDpr < this.maxDpr) {
+        this.currentDpr = Math.min(this.maxDpr, Number((this.currentDpr + 0.1).toFixed(2)));
+        this.renderer.setPixelRatio(this.currentDpr);
+      }
+      this.fpsTimeAcc = 0;
+      this.fpsFrameAcc = 0;
+    }
 
-    // 2. Scroll PBR Road, Sidewalk, Kerb & Water Textures smoothly
+    // 2. Update Stage Atmosphere, Sky Shader & Wetness Roughness (only when stage changes)
+    if (stageMod !== this.lastStageMod) {
+      this.lastStageMod = stageMod;
+      this.updateStageLighting(stageMod, engine);
+      // Only run expensive real-time SpotLight pass during the dark Rain/Night stage
+      this.bikeHeadlight.visible = stageMod === 2;
+      this.roadMat.roughness = stageMod === 2 ? 0.24 : stageMod === 1 ? 0.44 : 0.62;
+      this.roadMat.metalness = stageMod === 2 ? 0.48 : 0.16;
+    }
+
+    // 3. Scroll PBR Road, Sidewalk, Kerb & Water Textures smoothly
     const scrollMeters = engine.roadScrollOffset * WORLD_SCALE * 2.15;
     if (this.roadMat.map) {
       this.roadMat.map.offset.y = -(scrollMeters * 0.085);
@@ -647,8 +875,6 @@ export class AgberoRenderer3D {
     this.sidewalkTex.offset.y = -(scrollMeters * 0.085);
     this.waterNormalTex.offset.x = this.animClock * 0.03;
     this.waterNormalTex.offset.y = -(scrollMeters * 0.015);
-    this.roadMat.roughness = stageMod === 2 ? 0.24 : stageMod === 1 ? 0.44 : 0.62;
-    this.roadMat.metalness = stageMod === 2 ? 0.48 : 0.16;
 
     // 3. Deform 3D Road Deck, Sidewalks, Yellow Shoulder Lines, Kerbs & Continuous NEPA Wires
     this.updateCurvedHighwayGeometry(engine, stageMod);
@@ -677,6 +903,15 @@ export class AgberoRenderer3D {
       this.camera.position.y += (targetLobbyY - this.camera.position.y) * camLerp;
       this.camera.position.z += (targetLobbyZ - this.camera.position.z) * camLerp;
       this.camera.lookAt(playerWorldX - 0.22, 1.02, -3.2);
+    } else if (engine.mission.interactionType !== 'NONE') {
+      // Cinematic Stop-and-Handoff Camera Pull-In focusing smoothly on the Rider + Curb NPC!
+      const curbSide = engine.mission.targetLane === 0 ? -1 : 1;
+      const camLerp = 1 - Math.exp(-8.0 * safeDt);
+      const targetCamX = playerWorldX + curbSide * 0.62;
+      this.camera.position.x += (targetCamX - this.camera.position.x) * camLerp;
+      this.camera.position.y += (2.18 - this.camera.position.y) * camLerp;
+      this.camera.position.z += (4.55 - this.camera.position.z) * camLerp;
+      this.camera.lookAt(playerWorldX + curbSide * 0.85, 1.12, -0.35);
     } else {
       const camFollowX = 1 - Math.exp(-13.5 * safeDt);
       const camFollowYZ = 1 - Math.exp(-9.0 * safeDt);
@@ -1136,22 +1371,29 @@ export class AgberoRenderer3D {
     const targetPitch = !isLobbyShowcase && engine.player.isWheelie
       ? 0.42
       : !isLobbyShowcase && engine.player.isBraking
-      ? -0.05
-      : 0;
+        ? -0.05
+        : 0;
     const pitchLerp = 1 - Math.exp(-14 * safeDt);
     this.bikeBodyGroup.rotation.x += (targetPitch - this.bikeBodyGroup.rotation.x) * pitchLerp;
 
-    // Brighten LED Brake Tail-Light when Braking
+    // Brighten LED Brake Tail-Light when Braking or Stopping for NPC Hand-Off
     if (this.bikeTailLightMat && this.bikeBrakeLight) {
-      const braking = !isLobbyShowcase && engine.player.isBraking;
+      const braking =
+        !isLobbyShowcase &&
+        (engine.player.isBraking || engine.mission.interactionType !== 'NONE');
       this.bikeTailLightMat.color.set(braking ? '#FF1A1A' : '#B91C1C');
       this.bikeBrakeLight.intensity = braking ? 5.5 : 1.1;
     }
 
-    // Spin 3D rubber tires cleanly
-    const wheelAngle = -(engine.roadScrollOffset * 0.08);
+    // Spin 3D rubber tires cleanly in exact sync with road speed (stops cleanly in Lobby showcase)
+    const wheelAngle = isLobbyShowcase ? 0 : -(engine.roadScrollOffset * 0.14);
     this.rearWheelMesh.rotation.x = wheelAngle;
     this.frontWheelMesh.rotation.x = wheelAngle;
+    if (this.photoRearTireMesh) {
+      this.photoRearTireMesh.visible = this.bikePhotoCardMesh.visible && !this.bikeGlbGroup;
+      // Rotate around X so treads roll forward along the highway (-Z)
+      this.photoRearTireMesh.rotation.x = wheelAngle;
+    }
 
     // Fluttering neck scarf
     this.scarfMesh.rotation.y = Math.sin(this.animClock * 18) * 0.35;
@@ -1435,13 +1677,41 @@ export class AgberoRenderer3D {
       side: THREE.DoubleSide,
     });
     this.bikePhotoCardMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 2.25), photoMat);
-    this.bikePhotoCardMesh.position.set(0, 1.08, 0.36);
+    this.bikePhotoCardMesh.position.set(0, 1.02, 0.36);
     this.bikePhotoCardMesh.castShadow = true;
     this.bikePhotoCardMesh.receiveShadow = true;
     this.bikePhotoCardMesh.visible = Boolean(this.bikePhotoTex);
     root.add(this.bikePhotoCardMesh);
 
-    // Subtle dark contact ground shadow oval directly under the tires so the bike sits planted on the asphalt
+    // Real 3D Spinning Rear Motorcycle Tire planted flush on the asphalt (y = 0) with deep chevron treads!
+    const tireTreadTex = this.createMotorcycleTireTreadTexture();
+    const tireTreadMat = new THREE.MeshStandardMaterial({
+      map: tireTreadTex,
+      bumpMap: tireTreadTex,
+      bumpScale: 0.045,
+      roughness: 0.82,
+      metalness: 0.08,
+    });
+    const tireSideMat = new THREE.MeshStandardMaterial({
+      color: '#111115',
+      roughness: 0.88,
+      metalness: 0.06,
+    });
+    const photoTireGeo = new THREE.CylinderGeometry(0.295, 0.295, 0.26, 22, 1);
+    photoTireGeo.rotateZ(Math.PI / 2);
+    this.photoRearTireMesh = new THREE.Mesh(photoTireGeo, [
+      tireTreadMat,
+      tireSideMat,
+      tireSideMat,
+    ]);
+    // Grounded flush at y = 0.295 (bottom touches y = 0.00 asphalt!), aligned directly under the rear fender
+    this.photoRearTireMesh.position.set(0, 0.295, 0.41);
+    this.photoRearTireMesh.castShadow = true;
+    this.photoRearTireMesh.receiveShadow = true;
+    this.photoRearTireMesh.visible = Boolean(this.bikePhotoTex);
+    root.add(this.photoRearTireMesh);
+
+    // Subtle dark contact ground shadow oval directly under the tire contact patch so it never floats
     const contactGeo = new THREE.CircleGeometry(0.62, 20);
     contactGeo.rotateX(-Math.PI / 2);
     const contactShadow = new THREE.Mesh(
@@ -1449,12 +1719,12 @@ export class AgberoRenderer3D {
       new THREE.MeshBasicMaterial({
         color: '#050408',
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.72,
         depthWrite: false,
       })
     );
-    contactShadow.scale.set(0.85, 1, 1.65);
-    contactShadow.position.set(0, 0.02, 0.15);
+    contactShadow.scale.set(0.75, 1, 1.55);
+    contactShadow.position.set(0, 0.015, 0.34);
     root.add(contactShadow);
 
     const rubberMat = new THREE.MeshStandardMaterial({
@@ -1756,6 +2026,25 @@ export class AgberoRenderer3D {
     }
 
     let created: PooledObstacleMesh;
+    const glbSlotMap: Partial<Record<ObstacleType, ModelSlotId>> = {
+      DANFO: 'danfo',
+      KEKE: 'keke',
+      BRT: 'brt',
+      TAXI: 'taxi',
+    };
+    const glbSlot = glbSlotMap[type];
+    if (glbSlot && this.modelLoader.hasModel(glbSlot)) {
+      const glbClone = this.modelLoader.cloneModel(glbSlot);
+      if (glbClone) {
+        const grp = new THREE.Group();
+        grp.add(glbClone);
+        created = { group: grp, type, inUse: true };
+        this.scene.add(created.group);
+        this.obstaclePool.push(created);
+        return created;
+      }
+    }
+
     if (type === 'DANFO') {
       created = this.buildDanfoBus3D();
     } else if (type === 'BRT') {
@@ -2287,10 +2576,10 @@ export class AgberoRenderer3D {
     bridgeSign.position.set(0, 5.55, 1.38);
     this.footbridgeGroup.add(bridgeSign);
 
-    // 5 Articulated Commuters Walking Across the Top of the Pedestrian Footbridge!
-    const skinMat = new THREE.MeshStandardMaterial({ color: '#4A2C1D', roughness: 0.7 });
+    // 3 Realistic Commuters Walking Across the Top of the Pedestrian Footbridge
+    const skinMat = new THREE.MeshStandardMaterial({ color: '#5A3420', roughness: 0.7 });
     const pantsMat = new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.85 });
-    const walkerColors = ['#F8FAFC', '#FACC15', '#0D9488', '#DC2626', '#2563EB'];
+    const walkerColors = ['#F8FAFC', '#FACC15', '#0D9488'];
     const dummyShared = {
       trayMats: [pantsMat],
       goodsMat: pantsMat,
@@ -2298,7 +2587,7 @@ export class AgberoRenderer3D {
       barrowMat: pantsMat,
       sackMat: pantsMat,
     };
-    for (let w = 0; w < 5; w++) {
+    for (let w = 0; w < 3; w++) {
       const rig = this.buildPedestrian3D(
         skinMat,
         new THREE.MeshStandardMaterial({ color: walkerColors[w], roughness: 0.7 }),
@@ -2307,7 +2596,7 @@ export class AgberoRenderer3D {
         w,
         dummyShared
       );
-      rig.mesh.position.set(-5.5 + w * 2.6, 5.72, (w % 2 === 0 ? -0.45 : 0.45));
+      rig.mesh.position.set(-4.2 + w * 4.2, 5.72, (w % 2 === 0 ? -0.4 : 0.4));
       this.footbridgeGroup.add(rig.mesh);
       this.footbridgeWalkers.push({
         ...rig,
@@ -2318,13 +2607,13 @@ export class AgberoRenderer3D {
     }
     this.scene.add(this.footbridgeGroup);
 
-    // 2. Glowing 3D Delivery Drop-Off Zone (Appears in targetLane when approaching a Delivery Contract!)
+    // 2. Glowing 3D Pickup / Drop-Off Zone + Sculpted Waiting Sender/Customer NPC holding Parcel!
     this.dropZoneGroup = new THREE.Group();
-    const zoneW = LANE_WIDTH * WORLD_SCALE * 0.92;
+    const zoneW = LANE_WIDTH * WORLD_SCALE * 0.94;
     this.dropZoneMat = new THREE.MeshBasicMaterial({
-      color: '#F5C400',
+      color: '#38BDF8',
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.56,
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
@@ -2332,24 +2621,81 @@ export class AgberoRenderer3D {
       polygonOffsetUnits: -3,
     });
     const pad = new THREE.Mesh(
-      new THREE.PlaneGeometry(zoneW, 6.2).rotateX(-Math.PI / 2),
+      new THREE.PlaneGeometry(zoneW, 6.6).rotateX(-Math.PI / 2),
       this.dropZoneMat
     );
     pad.position.y = 0.045;
     this.dropZoneGroup.add(pad);
 
-    // Twin Vertical Glowing Drop-Off Beacon Pillars flanking the lane
-    const pillarMat = new THREE.MeshBasicMaterial({
-      color: '#F5C400',
+    // Twin Vertical Glowing Beacon Pillars flanking the lane
+    this.dropZonePillarMat = new THREE.MeshBasicMaterial({
+      color: '#38BDF8',
       transparent: true,
       opacity: 0.42,
       depthWrite: false,
     });
     for (const sx of [-zoneW / 2, zoneW / 2]) {
-      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.22, 4.8, 8), pillarMat);
-      beam.position.set(sx, 2.4, 0);
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.22, 5.2, 8),
+        this.dropZonePillarMat
+      );
+      beam.position.set(sx, 2.6, 0);
       this.dropZoneGroup.add(beam);
     }
+
+    // Floating Rotating Overhead Waypoint Diamond Beacon
+    this.dropZoneBeaconMesh = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.58, 0),
+      this.dropZonePillarMat
+    );
+    this.dropZoneBeaconMesh.position.set(0, 4.35, 0);
+    this.dropZoneGroup.add(this.dropZoneBeaconMesh);
+
+    // Sculpted 3D Dispatch Sender / Customer NPC standing right at the curb edge
+    const npcSkinMat = new THREE.MeshStandardMaterial({ color: '#5A3420', roughness: 0.72 });
+    const npcShirtMat = new THREE.MeshStandardMaterial({ color: '#0EA5E9', roughness: 0.65 });
+    const npcPantsMat = new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.85 });
+    const npcDummyShared = {
+      trayMats: [npcShirtMat, npcShirtMat],
+      goodsMat: npcShirtMat,
+      beretMat: npcPantsMat,
+      barrowMat: npcPantsMat,
+      sackMat: npcPantsMat,
+    };
+    const npcRig = this.buildPedestrian3D(
+      npcSkinMat,
+      npcShirtMat,
+      npcPantsMat,
+      'NONE',
+      2,
+      npcDummyShared
+    );
+    this.dispatchNpcGroup = npcRig.mesh;
+    this.dispatchNpcLeftArm = npcRig.leftArm;
+    this.dispatchNpcRightArm = npcRig.rightArm;
+    this.dispatchNpcGroup.scale.setScalar(1.22); // Crisp visibility from chase camera
+
+    // 3D Express Parcel Box held by the Sender NPC during PICKUP phase
+    const parcelBoxMat = new THREE.MeshStandardMaterial({ color: '#C68B59', roughness: 0.78 });
+    const parcelTapeMat = new THREE.MeshStandardMaterial({ color: '#F5C400', roughness: 0.45 });
+    this.dispatchParcelMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.46, 0.34, 0.38),
+      parcelBoxMat
+    );
+    const tapeBand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.48, 0.08, 0.4),
+      parcelTapeMat
+    );
+    this.dispatchParcelMesh.add(tapeBand);
+    this.dispatchParcelMesh.position.set(0, 1.06, 0.42);
+    this.dispatchNpcGroup.add(this.dispatchParcelMesh);
+
+    // Animated 3D Flying Parcel Box that arcs between NPC hands and the Rider's Express Box!
+    this.flyingParcelMesh = this.dispatchParcelMesh.clone(true);
+    this.flyingParcelMesh.visible = false;
+    this.dropZoneGroup.add(this.flyingParcelMesh);
+
+    this.dropZoneGroup.add(this.dispatchNpcGroup);
     this.dropZoneGroup.visible = false;
     this.scene.add(this.dropZoneGroup);
   }
@@ -2384,17 +2730,112 @@ export class AgberoRenderer3D {
       }
     }
 
-    // 2. Sync Glowing 3D Delivery Drop-Off Zone when a Delivery Mission approaches!
-    if (!isLobbyShowcase && engine.mission.active && engine.mission.dropZoneY !== null) {
+    // 2. Sync Glowing 3D Pickup / Drop-Off Zone & Waiting Sender/Customer NPC!
+    const isZonePhase =
+      engine.mission.phase === 'PICKUP' || engine.mission.phase === 'DROPOFF';
+    if (!isLobbyShowcase && isZonePhase && engine.mission.dropZoneY !== null) {
       const zPos = this.toWorld3D(
         LANE_CENTERS[engine.mission.targetLane],
         engine.mission.dropZoneY,
         engine
       );
-      this.dropZoneGroup.visible = zPos.distAhead < 94;
+      this.dropZoneGroup.visible = zPos.distAhead < 96;
       this.dropZoneGroup.position.set(zPos.x, zPos.y, zPos.z);
       this.dropZoneGroup.rotation.y = -Math.atan(zPos.curveSlopeX);
+
+      const isPickup = engine.mission.phase === 'PICKUP';
+      const zoneColor = isPickup ? '#38BDF8' : '#F5C400';
+      this.dropZoneMat.color.set(zoneColor);
+      this.dropZonePillarMat.color.set(zoneColor);
       this.dropZoneMat.opacity = 0.42 + 0.25 * Math.sin(this.animClock * 9);
+
+      // Spin & bob overhead diamond waypoint beacon
+      this.dropZoneBeaconMesh.rotation.y = this.animClock * 2.8;
+      this.dropZoneBeaconMesh.position.y = 4.35 + Math.sin(this.animClock * 5) * 0.28;
+
+      // Position Sender/Customer NPC on the outer curb edge facing the rider!
+      const curbSide = engine.mission.targetLane === 0 ? -1 : 1;
+      const interaction = engine.mission.interactionType;
+      const p = engine.mission.interactionProgress;
+
+      // During stop interaction, NPC steps closer toward the bike for the hand-off!
+      const stepIn =
+        interaction !== 'NONE'
+          ? Math.sin(Math.min(1, p * 1.45) * Math.PI * 0.5) * 0.62
+          : 0;
+      const cheerHop =
+        interaction === 'DROPOFF' && p > 0.72
+          ? Math.abs(Math.sin((p - 0.72) * 28)) * 0.22
+          : 0;
+
+      this.dispatchNpcGroup.position.set(curbSide * (2.25 - stepIn), 0.08 + cheerHop, 0);
+      this.dispatchNpcGroup.rotation.y = curbSide < 0 ? Math.PI / 2 : -Math.PI / 2;
+      this.flyingParcelMesh.visible = false;
+
+      if (interaction === 'PICKUP') {
+        // 0.00-0.22: Sender steps in holding parcel -> 0.22-0.78: Parcel arcs into Bike Box -> 0.78-1.0: Sender waves bye!
+        if (p < 0.22) {
+          this.dispatchParcelMesh.visible = true;
+          this.dispatchNpcLeftArm.rotation.set(-1.35, 0, 0);
+          this.dispatchNpcRightArm.rotation.set(-1.35, 0, 0);
+        } else if (p < 0.78) {
+          this.dispatchParcelMesh.visible = false;
+          this.flyingParcelMesh.visible = true;
+          const t = (p - 0.22) / 0.56;
+          const startX = curbSide * (1.85 - stepIn);
+          const endX = 0;
+          const arcY = 1.25 + Math.sin(t * Math.PI) * 0.78;
+          this.flyingParcelMesh.position.set(
+            startX + (endX - startX) * t,
+            arcY,
+            0.35 * t
+          );
+          this.flyingParcelMesh.rotation.set(t * 0.6, t * Math.PI * 2, 0);
+          this.dispatchNpcLeftArm.rotation.set(-1.55 + t * 0.7, 0, 0);
+          this.dispatchNpcRightArm.rotation.set(-1.55 + t * 0.7, 0, 0);
+        } else {
+          this.dispatchParcelMesh.visible = false;
+          this.dispatchNpcLeftArm.rotation.set(-0.2, 0, 0);
+          this.dispatchNpcRightArm.rotation.set(-2.55, 0, Math.sin(this.animClock * 16) * 0.42);
+        }
+      } else if (interaction === 'DROPOFF') {
+        // 0.00-0.15: Customer reaches out -> 0.15-0.72: Parcel arcs from Bike Box to Customer -> 0.72-1.0: Customer holds & cheers!
+        if (p < 0.15) {
+          this.dispatchParcelMesh.visible = false;
+          this.dispatchNpcLeftArm.rotation.set(-1.4, 0, 0);
+          this.dispatchNpcRightArm.rotation.set(-1.4, 0, 0);
+        } else if (p < 0.72) {
+          this.dispatchParcelMesh.visible = false;
+          this.flyingParcelMesh.visible = true;
+          const t = (p - 0.15) / 0.57;
+          const startX = 0;
+          const endX = curbSide * (1.85 - stepIn);
+          const arcY = 1.2 + Math.sin(t * Math.PI) * 0.78;
+          this.flyingParcelMesh.position.set(
+            startX + (endX - startX) * t,
+            arcY,
+            0.35 * (1 - t)
+          );
+          this.flyingParcelMesh.rotation.set(t * 0.5, -t * Math.PI * 2, 0);
+          this.dispatchNpcLeftArm.rotation.set(-1.45, 0, 0);
+          this.dispatchNpcRightArm.rotation.set(-1.45, 0, 0);
+        } else {
+          // Customer caught the parcel and celebrates!
+          this.dispatchParcelMesh.visible = true;
+          this.dispatchNpcLeftArm.rotation.set(-1.25, 0, 0);
+          this.dispatchNpcRightArm.rotation.set(-2.4, 0, Math.sin(this.animClock * 16) * 0.35);
+        }
+      } else if (isPickup) {
+        // Waiting Sender holds parcel out with left arm and waves right arm high to flag rider!
+        this.dispatchParcelMesh.visible = !engine.mission.handedOff;
+        this.dispatchNpcLeftArm.rotation.set(-1.15, 0, 0);
+        this.dispatchNpcRightArm.rotation.set(-2.45, 0, Math.sin(this.animClock * 11) * 0.35);
+      } else {
+        // Waiting Customer waves both hands eagerly for their delivery!
+        this.dispatchParcelMesh.visible = false;
+        this.dispatchNpcLeftArm.rotation.set(-2.35, 0, -Math.sin(this.animClock * 10) * 0.32);
+        this.dispatchNpcRightArm.rotation.set(-2.35, 0, Math.sin(this.animClock * 10) * 0.32);
+      }
     } else {
       this.dropZoneGroup.visible = false;
     }
@@ -3033,60 +3474,107 @@ export class AgberoRenderer3D {
         })
     );
 
-    const aptTints = ['#FFF6EA', '#EBD5C1', '#DCEBF2', '#F3D9DC'];
+    const aptTints = ['#FFF6EA', '#EED8C2', '#E2ECF2', '#F4DFDA'];
     const sharedAptMats = aptTints.map((tint) => {
       const m = new THREE.MeshStandardMaterial({
         map: this.apartmentTex,
         color: tint,
-        roughness: 0.78,
-        metalness: 0.06,
+        roughness: 0.76,
+        metalness: 0.08,
       });
       m.name = 'lagosApartmentMat';
       return m;
     });
     const sharedAptSideMats = aptTints.map(
-      (tint) => new THREE.MeshStandardMaterial({ color: tint, roughness: 0.85 })
+      (tint) =>
+        new THREE.MeshStandardMaterial({
+          map: this.weatheredPlasterTex,
+          color: tint,
+          roughness: 0.86,
+        })
     );
     const sharedShopMat = new THREE.MeshStandardMaterial({
       map: this.shopfrontTex,
-      roughness: 0.72,
-      metalness: 0.1,
+      roughness: 0.7,
+      metalness: 0.12,
     });
     sharedShopMat.name = 'lagosShopfrontMat';
+    const sharedPlazaMat = new THREE.MeshStandardMaterial({
+      map: this.plazaTex,
+      roughness: 0.36,
+      metalness: 0.34,
+      envMapIntensity: 1.45,
+    });
+    sharedPlazaMat.name = 'lagosPlazaMat';
+    const sharedTownhouseMat = new THREE.MeshStandardMaterial({
+      map: this.townhouseTex,
+      roughness: 0.78,
+      metalness: 0.06,
+    });
+    sharedTownhouseMat.name = 'lagosTownhouseMat';
+    const sharedContainerPhotoMat = new THREE.MeshStandardMaterial({
+      map: this.containerTex,
+      roughness: 0.56,
+      metalness: 0.28,
+    });
+    sharedContainerPhotoMat.name = 'lagosContainerMat';
+
     const sharedPlasterSide = new THREE.MeshStandardMaterial({
-      color: '#D6B89C',
-      roughness: 0.85,
+      map: this.weatheredPlasterTex,
+      color: '#DEC4A8',
+      roughness: 0.86,
     });
-    const sharedCreamPlaster = new THREE.MeshStandardMaterial({
-      color: '#E7D4BC',
+    const sharedPlazaSide = new THREE.MeshStandardMaterial({
+      map: this.weatheredPlasterTex,
+      color: '#C8B8AC',
+      roughness: 0.72,
+      metalness: 0.16,
+    });
+    const sharedCorniceMat = new THREE.MeshStandardMaterial({
+      color: '#B89E86',
       roughness: 0.84,
+      metalness: 0.06,
     });
-    const sharedPenthouseMat = new THREE.MeshStandardMaterial({
-      color: '#2563EB',
-      roughness: 0.75,
+    const sharedAwningMat = new THREE.MeshStandardMaterial({
+      color: '#5B3A29',
+      roughness: 0.62,
+      metalness: 0.32,
     });
-    const sharedContainerMats = ['#B91C1C', '#D97706', '#15803D'].map(
-      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, metalness: 0.35 })
-    );
-    const sharedHouseMat = new THREE.MeshStandardMaterial({
-      color: '#F1F5F9',
-      roughness: 0.82,
+    const sharedTankBlueMat = new THREE.MeshStandardMaterial({
+      color: '#1E3A5F',
+      roughness: 0.48,
+      metalness: 0.15,
     });
-    const sharedGreenShutterMat = new THREE.MeshStandardMaterial({
-      color: '#14532D',
-      roughness: 0.7,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+    const sharedDishMat = new THREE.MeshStandardMaterial({
+      color: '#CBD5E1',
+      roughness: 0.45,
+      metalness: 0.35,
+    });
+    const sharedLampGlowMat = new THREE.MeshBasicMaterial({
+      map: this.lampGlowTex,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
     });
     const sharedCrateMats = ['#EF4444', '#22C55E', '#FACC15'].map(
       (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.65 })
     );
     const sharedEmberMat = new THREE.MeshBasicMaterial({ color: '#FF5500' });
     const sharedFrondMat = new THREE.MeshStandardMaterial({
-      color: '#15803D',
-      roughness: 0.65,
+      color: '#1B5E20',
+      roughness: 0.62,
       side: THREE.DoubleSide,
+    });
+    const sharedFrondLightMat = new THREE.MeshStandardMaterial({
+      color: '#2E7D32',
+      roughness: 0.58,
+      side: THREE.DoubleSide,
+    });
+    const sharedCoconutMat = new THREE.MeshStandardMaterial({
+      color: '#5C3A21',
+      roughness: 0.8,
     });
     const sharedLastmaShirt = new THREE.MeshStandardMaterial({
       color: '#EAB308',
@@ -3155,14 +3643,21 @@ export class AgberoRenderer3D {
         lampHead.position.set(poleX - side * 1.35, 5.15, -2.2);
         root.add(lampHead);
 
-        // 2. Architectural Lagos Buildings (Clean 3D Protruding Signs — Zero Coplanar Z-Fighting!)
+        // Warm Golden Streetlamp Halo Glow (zero-cost additive billboard)
+        const lampHalo = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), sharedLampGlowMat);
+        lampHalo.position.set(poleX - side * 1.35, 5.02, -2.2);
+        root.add(lampHalo);
+
+        // 2. Architectural Lagos Buildings (Photorealistic 5-Archetype Mix + 3D Cornices, Awnings & Rooftop Detail)
         const archetype = (slot + (side > 0 ? 2 : 0)) % 5;
 
         if (archetype === 0 || archetype === 2) {
-          const bW = 7.6;
-          const bH = archetype === 0 ? 9.6 : 12.2;
+          // Multi-Story Lagos Mainland Apartment Block with 3D Cornice, Veranda Awning, Water Tank & DStv Dish
+          const bW = 7.8;
+          const bH = archetype === 0 ? 9.8 : 12.6;
           const bD = 7.2;
           const tintIdx = seed % aptTints.length;
+          const bldgX = side * (4.8 + bD / 2);
           const bldg = new THREE.Mesh(new THREE.BoxGeometry(bD, bH, bW), [
             sharedAptMats[tintIdx],
             sharedAptMats[tintIdx],
@@ -3171,35 +3666,69 @@ export class AgberoRenderer3D {
             sharedAptSideMats[tintIdx],
             sharedAptSideMats[tintIdx],
           ]);
-          bldg.position.set(side * (4.8 + bD / 2), bH / 2, 0);
+          bldg.position.set(bldgX, bH / 2, 0);
           buildingGroup.add(bldg);
 
-          if (slot % 3 === 0) {
-            const topPent = new THREE.Mesh(
-              new THREE.BoxGeometry(bD * 0.72, 2.4, bW * 0.72),
-              sharedPenthouseMat
-            );
-            topPent.position.set(side * (4.8 + bD / 2), bH + 1.2, 0);
-            buildingGroup.add(topPent);
-          } else {
-            const waterTank = new THREE.Mesh(
-              new THREE.CylinderGeometry(0.58, 0.58, 1.35, 8),
-              darkTrimMat
-            );
-            waterTank.position.set(side * (5.8 + bD * 0.35), bH + 0.68, -1.1);
-            buildingGroup.add(waterTank);
-          }
+          // 3D Concrete Roofline Parapet Cornice Ledge
+          const cornice = new THREE.Mesh(
+            new THREE.BoxGeometry(bD + 0.52, 0.42, bW + 0.42),
+            sharedCorniceMat
+          );
+          cornice.position.set(bldgX, bH + 0.16, 0);
+          buildingGroup.add(cornice);
+
+          // Ground-Floor Sloped Corrugated Metal Shop Awning overhanging sidewalk
+          const verandaAwning = new THREE.Mesh(
+            new THREE.BoxGeometry(1.45, 0.1, bW * 0.94),
+            sharedAwningMat
+          );
+          verandaAwning.position.set(side * 4.22, 3.25, 0);
+          verandaAwning.rotation.z = side * 0.22;
+          buildingGroup.add(verandaAwning);
+
+          // Mid-Floor Protruding Balcony Slab
+          const midBalcony = new THREE.Mesh(
+            new THREE.BoxGeometry(0.55, 0.24, bW * 0.88),
+            sharedCorniceMat
+          );
+          midBalcony.position.set(side * 4.62, 6.25, 0);
+          buildingGroup.add(midBalcony);
+
+          // Authentic Lagos Rooftop GP Water Tank on Steel Stand + DStv Satellite Dish
+          const tankStand = new THREE.Mesh(
+            new THREE.BoxGeometry(1.15, 0.9, 1.15),
+            metalArmMat
+          );
+          tankStand.position.set(side * (5.7 + bD * 0.3), bH + 0.65, -1.4);
+          buildingGroup.add(tankStand);
+
+          const waterTank = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.62, 0.62, 1.45, 10),
+            slot % 2 === 0 ? sharedTankBlueMat : darkTrimMat
+          );
+          waterTank.position.set(side * (5.7 + bD * 0.3), bH + 1.82, -1.4);
+          buildingGroup.add(waterTank);
+
+          const dstvDish = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.45, 0.08, 0.16, 10),
+            sharedDishMat
+          );
+          dstvDish.position.set(side * 5.2, bH + 0.72, 2.2);
+          dstvDish.rotation.set(0.45, 0, side * -0.75);
+          buildingGroup.add(dstvDish);
 
           const signMesh = new THREE.Mesh(
             new THREE.BoxGeometry(0.24, 1.05, 3.8),
             shopSignMats[seed % shopSignMats.length]
           );
-          signMesh.position.set(side * 4.62, 3.1, 0.4);
+          signMesh.position.set(side * 4.42, 3.85, 0.4);
           buildingGroup.add(signMesh);
         } else if (archetype === 1) {
-          const sW = 8.0;
-          const sH = 4.6;
+          // Bustling Lagos Market Shopfront Row with Sloped Zinc Veranda, Pillars & Highway Billboard
+          const sW = 8.2;
+          const sH = 4.7;
           const sD = 5.6;
+          const shopX = side * (4.5 + sD / 2);
           const shopBox = new THREE.Mesh(new THREE.BoxGeometry(sD, sH, sW), [
             sharedShopMat,
             sharedShopMat,
@@ -3208,23 +3737,41 @@ export class AgberoRenderer3D {
             sharedPlasterSide,
             sharedPlasterSide,
           ]);
-          shopBox.position.set(side * (4.5 + sD / 2), sH / 2, 0);
+          shopBox.position.set(shopX, sH / 2, 0);
           buildingGroup.add(shopBox);
 
+          // Overhanging Sloped Corrugated Veranda Canopy + Slim Steel Support Pillars
+          const veranda = new THREE.Mesh(
+            new THREE.BoxGeometry(1.55, 0.1, sW + 0.2),
+            sharedAwningMat
+          );
+          veranda.position.set(side * 3.85, 2.95, 0);
+          veranda.rotation.z = side * 0.24;
+          buildingGroup.add(veranda);
+
+          for (const pz of [-3.4, 0, 3.4]) {
+            const pillar = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.055, 0.06, 2.8, 6),
+              metalArmMat
+            );
+            pillar.position.set(side * 3.22, 1.4, pz);
+            buildingGroup.add(pillar);
+          }
+
           const roofPrism = new THREE.Mesh(
-            new THREE.ConeGeometry(sD * 0.76, 1.65, 4).rotateY(Math.PI / 4),
+            new THREE.ConeGeometry(sD * 0.8, 1.75, 4).rotateY(Math.PI / 4),
             roofRustMat
           );
-          roofPrism.scale.set(1, 1, sW / sD);
-          roofPrism.position.set(side * (4.5 + sD / 2), sH + 0.82, 0);
+          roofPrism.scale.set(1, 1, (sW + 0.4) / sD);
+          roofPrism.position.set(shopX, sH + 0.85, 0);
           buildingGroup.add(roofPrism);
 
-          // 3D Signboard box cleanly stepped 0.20m forward of shopfront wall (zero z-fighting!)
+          // 3D Signboard box cleanly stepped forward of shopfront wall
           const signBoard = new THREE.Mesh(
-            new THREE.BoxGeometry(0.22, 1.22, 4.5),
+            new THREE.BoxGeometry(0.22, 1.18, 4.6),
             shopSignMats[seed % shopSignMats.length]
           );
-          signBoard.position.set(side * 4.32, 3.65, 0);
+          signBoard.position.set(side * 4.28, 3.92, 0);
           buildingGroup.add(signBoard);
 
           // Giant Towering Nigerian Highway Billboard on Steel Monopole above every 3rd shop!
@@ -3253,59 +3800,93 @@ export class AgberoRenderer3D {
             buildingGroup.add(bbBoard);
           }
         } else if (archetype === 3) {
-          const cW = 7.4;
-          const cH = 5.8;
-          const cD = 6.8;
-          const hall = new THREE.Mesh(new THREE.BoxGeometry(cD, cH, cW), sharedCreamPlaster);
-          hall.position.set(side * (4.9 + cD / 2), cH / 2, 0);
-          buildingGroup.add(hall);
+          // Modern Ikeja / Yaba Glass & Alucobond Commercial Plaza (catches live sunset sky reflections!)
+          const pW = 8.0;
+          const pH = 11.4;
+          const pD = 7.4;
+          const plazaX = side * (4.9 + pD / 2);
+          const plaza = new THREE.Mesh(new THREE.BoxGeometry(pD, pH, pW), [
+            sharedPlazaMat,
+            sharedPlazaMat,
+            darkTrimMat,
+            darkTrimMat,
+            sharedPlazaSide,
+            sharedPlazaSide,
+          ]);
+          plaza.position.set(plazaX, pH / 2, 0);
+          buildingGroup.add(plaza);
 
-          for (const wz of [-2.1, 0, 2.1]) {
-            const win = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.2, 0.95), darkTrimMat);
-            win.position.set(side * 4.82, 3.1, wz);
-            buildingGroup.add(win);
-          }
-
-          const pitchedRoof = new THREE.Mesh(
-            new THREE.ConeGeometry(cD * 0.78, 2.5, 4).rotateY(Math.PI / 4),
-            roofRustMat
+          // Bold Architectural Cantilevered Roof Slab & Mid-Level Trim Band
+          const roofSlab = new THREE.Mesh(
+            new THREE.BoxGeometry(pD + 0.85, 0.55, pW + 0.5),
+            sharedCorniceMat
           );
-          pitchedRoof.scale.set(1, 1, cW / cD);
-          pitchedRoof.position.set(side * (4.9 + cD / 2), cH + 1.25, 0);
-          buildingGroup.add(pitchedRoof);
+          roofSlab.position.set(plazaX, pH + 0.25, 0);
+          buildingGroup.add(roofSlab);
 
-          const vCross = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.1, 0.16), tableWoodMat);
-          vCross.position.set(side * 4.68, cH + 0.55, 0);
-          const hCross = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.68), tableWoodMat);
-          hCross.position.set(side * 4.68, cH + 0.72, 0);
-          buildingGroup.add(vCross, hCross);
+          const entryCanopy = new THREE.Mesh(
+            new THREE.BoxGeometry(1.5, 0.26, pW * 0.92),
+            darkTrimMat
+          );
+          entryCanopy.position.set(side * 4.3, 3.45, 0);
+          buildingGroup.add(entryCanopy);
+
+          // Rooftop AC Chiller Unit
+          const hvac = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.25, 2.8), sharedDishMat);
+          hvac.position.set(plazaX, pH + 1.12, -1.2);
+          buildingGroup.add(hvac);
         } else {
-          const container = new THREE.Mesh(
-            new THREE.BoxGeometry(2.6, 2.55, 3.8),
-            sharedContainerMats[seed % sharedContainerMats.length]
-          );
-          container.position.set(side * 5.2, 1.28, -1.2);
+          // Classic Yaba/Surulere 2-Story Townhouse + Corrugated Steel Container POS Kiosk!
+          const container = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.6, 3.9), [
+            sharedContainerPhotoMat,
+            sharedContainerPhotoMat,
+            roofRustMat,
+            darkTrimMat,
+            sharedContainerPhotoMat,
+            sharedContainerPhotoMat,
+          ]);
+          container.position.set(side * 5.05, 1.3, -1.35);
           buildingGroup.add(container);
+
+          // Protruding Corrugated Hatch Shade Flap on Container Kiosk
+          const kioskFlap = new THREE.Mesh(
+            new THREE.BoxGeometry(0.95, 0.08, 2.1),
+            sharedAwningMat
+          );
+          kioskFlap.position.set(side * 3.42, 2.28, -1.35);
+          kioskFlap.rotation.z = side * 0.35;
+          buildingGroup.add(kioskFlap);
 
           const posSign = new THREE.Mesh(
             new THREE.BoxGeometry(0.22, 0.78, 3.4),
             shopSignMats[1]
           );
-          posSign.position.set(side * 3.74, 2.55, -1.2);
+          posSign.position.set(side * 3.74, 2.92, -1.35);
           buildingGroup.add(posSign);
 
-          const house = new THREE.Mesh(new THREE.BoxGeometry(6.2, 6.4, 4.4), sharedHouseMat);
-          house.position.set(side * 7.6, 3.2, 2.2);
+          // 2-Story Weathered Yaba Townhouse behind Kiosk
+          const hW = 5.4;
+          const hH = 7.4;
+          const hD = 6.2;
+          const houseX = side * 7.5;
+          const house = new THREE.Mesh(new THREE.BoxGeometry(hD, hH, hW), [
+            sharedTownhouseMat,
+            sharedTownhouseMat,
+            roofRustMat,
+            darkTrimMat,
+            sharedPlasterSide,
+            sharedPlasterSide,
+          ]);
+          house.position.set(houseX, hH / 2, 1.8);
           buildingGroup.add(house);
 
-          for (const wz of [1.1, 3.1]) {
-            const shutter = new THREE.Mesh(
-              new THREE.BoxGeometry(0.2, 1.65, 1.1),
-              sharedGreenShutterMat
-            );
-            shutter.position.set(side * 4.42, 3.1, wz);
-            buildingGroup.add(shutter);
-          }
+          const houseRoof = new THREE.Mesh(
+            new THREE.ConeGeometry(hD * 0.78, 1.9, 4).rotateY(Math.PI / 4),
+            roofRustMat
+          );
+          houseRoof.scale.set(1, 1, (hW + 0.3) / hD);
+          houseRoof.position.set(houseX, hH + 0.92, 1.8);
+          buildingGroup.add(houseRoof);
         }
 
         // 3. Streamlined Market Umbrellas, Display Counters, Suya Smoke & Swaying Palms
@@ -3379,23 +3960,39 @@ export class AgberoRenderer3D {
           }
           marketGroup.add(grillGrp);
         } else {
+          // Lush 2-Tier Arched Lagos Coconut Palm Tree
           const palmGrp = new THREE.Group();
           palmGrp.position.set(side * 3.85, 0, 2.9);
-          const trunk = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.11, 0.19, 5.4, 6),
+          const trunkLower = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.14, 0.21, 3.2, 7),
             woodPoleMat
           );
-          trunk.position.y = 2.7;
-          trunk.rotation.z = -side * 0.08;
-          palmGrp.add(trunk);
+          trunkLower.position.set(0, 1.6, 0);
+          trunkLower.rotation.z = -side * 0.06;
+          palmGrp.add(trunkLower);
 
-          for (let f = 0; f < 5; f++) {
+          const trunkUpper = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.1, 0.14, 2.8, 7),
+            woodPoleMat
+          );
+          trunkUpper.position.set(-side * 0.24, 4.5, 0);
+          trunkUpper.rotation.z = -side * 0.13;
+          palmGrp.add(trunkUpper);
+
+          // Lower drooping fronds (4) + Upper sunlit crown fronds (2) — lush & lightweight!
+          for (let f = 0; f < 6; f++) {
+            const isUpper = f >= 4;
             const pivot = new THREE.Group();
-            pivot.position.set(-side * 0.22, 5.35, 0);
-            pivot.rotation.y = (f / 5) * Math.PI * 2;
-            const leaf = new THREE.Mesh(frondLeafGeo, sharedFrondMat);
-            leaf.rotation.x = Math.PI / 2;
-            leaf.position.set(0, -0.15, 1.05);
+            pivot.position.set(-side * 0.42, isUpper ? 5.92 : 5.75, 0);
+            pivot.rotation.y =
+              ((isUpper ? f - 4 : f) / (isUpper ? 2 : 4)) * Math.PI * 2 + (isUpper ? 0.55 : 0);
+            const leaf = new THREE.Mesh(
+              frondLeafGeo,
+              isUpper ? sharedFrondLightMat : sharedFrondMat
+            );
+            leaf.rotation.x = isUpper ? Math.PI / 2 - 0.34 : Math.PI / 2 + 0.22;
+            leaf.scale.set(isUpper ? 0.92 : 1.15, isUpper ? 0.92 : 1.15, 1);
+            leaf.position.set(0, isUpper ? 0.18 : -0.26, 1.05);
             pivot.add(leaf);
             palmGrp.add(pivot);
             palmFronds.push(pivot);
@@ -3427,151 +4024,108 @@ export class AgberoRenderer3D {
           reactedThisPass: boolean;
         }> = [];
 
-        // A) Market Trader by Stall
-        const mPx = side * 1.95;
-        const mPz = -1.7;
-        const marketRig = this.buildPedestrian3D(
-          skinToneMat,
-          shirtMats[seed % shirtMats.length],
-          pantsMat,
-          'NONE',
-          seed,
-          pedMaterials
-        );
-        marketRig.mesh.position.set(mPx, 0, mPz);
-        marketGroup.add(marketRig.mesh);
-        peds.push({
-          ...marketRig,
-          role: 'MARKET',
-          baseX: mPx,
-          currentX: mPx,
-          baseZ: mPz,
-          walkRangeZ: 0,
-          speed: 1.8,
-          phase: seed * 1.3,
-          reactedThisPass: false,
-        });
-
-        // B) Road-Shoulder Street Hawker jogging along the asphalt edge!
-        const initHawkerX = -side * 0.52;
-        const hawkerRig = this.buildPedestrian3D(
-          skinToneMat,
-          shirtMats[(seed + 2) % shirtMats.length],
-          pantsMat,
-          'HEAD_TRAY',
-          seed,
-          pedMaterials
-        );
-        hawkerRig.mesh.position.set(initHawkerX, 0, 0.5);
-        marketGroup.add(hawkerRig.mesh);
-        peds.push({
-          ...hawkerRig,
-          role: 'ROAD_HAWKER',
-          baseX: initHawkerX,
-          currentX: initHawkerX,
-          baseZ: 0.5,
-          walkRangeZ: 3.1,
-          speed: 1.65,
-          phase: slot * 0.9,
-          reactedThisPass: false,
-        });
-
-        // C) Commuter at the Kerb waving down Danfos
-        const hailX = side * 0.18;
-        const hailZ = -2.8;
-        const hailRig = this.buildPedestrian3D(
-          skinToneMat,
-          shirtMats[(seed + 4) % shirtMats.length],
-          pantsMat,
-          'NONE',
-          seed + 4,
-          pedMaterials
-        );
-        hailRig.mesh.position.set(hailX, 0, hailZ);
-        marketGroup.add(hailRig.mesh);
-        peds.push({
-          ...hailRig,
-          role: 'DANFO_HAILER',
-          baseX: hailX,
-          currentX: hailX,
-          baseZ: hailZ,
-          walkRangeZ: 0,
-          speed: 1.9,
-          phase: seed * 0.6,
-          reactedThisPass: false,
-        });
-
-        // D) Interactive Road Jaywalkers, LASTMA Officer, or Wheelbarrow Pusher
-        if (slot % 2 === (side > 0 ? 1 : 0)) {
-          const jayX = -side * 1.65;
-          const jayZ = 1.9;
-          const jayRig = this.buildPedestrian3D(
-            skinToneMat,
-            shirtMats[(seed + 3) % shirtMats.length],
-            pantsMat,
-            'NONE',
-            seed + 3,
-            pedMaterials
-          );
-          jayRig.mesh.position.set(jayX, 0, jayZ);
-          marketGroup.add(jayRig.mesh);
-          peds.push({
-            ...jayRig,
-            role: 'JAYWALKER',
-            baseX: jayX,
-            currentX: jayX,
-            baseZ: jayZ,
-            walkRangeZ: 0,
-            speed: 2.1,
-            phase: slot * 1.3 + (side > 0 ? 2.1 : 0),
-            reactedThisPass: false,
-          });
-        } else if (slot % 3 === 0) {
-          const lastmaRig = this.buildPedestrian3D(
-            skinToneMat,
-            sharedLastmaShirt,
-            darkTrimMat,
-            'LASTMA_BERET',
-            seed,
-            pedMaterials
-          );
-          const lx = side * 0.36;
-          lastmaRig.mesh.position.set(lx, 0, 2.2);
-          marketGroup.add(lastmaRig.mesh);
-          peds.push({
-            ...lastmaRig,
-            role: 'LASTMA',
-            baseX: lx,
-            currentX: lx,
-            baseZ: 2.2,
-            walkRangeZ: 0,
-            speed: 1.8,
-            phase: slot,
-            reactedThisPass: false,
-          });
-        } else {
-          const wbRig = this.buildPedestrian3D(
-            skinToneMat,
-            shirtMats[(seed + 5) % shirtMats.length],
-            pantsMat,
-            'WHEELBARROW',
-            seed,
-            pedMaterials
-          );
-          const wx = side * 1.45;
-          wbRig.mesh.position.set(wx, 0, 0);
-          marketGroup.add(wbRig.mesh);
-          peds.push({
-            ...wbRig,
-            role: 'WHEELBARROW',
-            baseX: wx,
-            currentX: wx,
-            baseZ: 0,
-            walkRangeZ: 2.9,
-            speed: 1.5,
-            phase: slot * 1.1,
-            reactedThisPass: false,
-          });
+        // Spawn 1 well-spaced realistic Lagosian on alternating blocks (9 total across highway — clean & fast!)
+        if ((slot + (side > 0 ? 1 : 0)) % 2 === 0) {
+          const roleRoll = (slot + (side > 0 ? 2 : 0)) % 4;
+          if (roleRoll === 0) {
+            // Road-Shoulder Street Hawker
+            const initHawkerX = -side * 0.52;
+            const hawkerRig = this.buildPedestrian3D(
+              skinToneMat,
+              shirtMats[(seed + 2) % shirtMats.length],
+              pantsMat,
+              'HEAD_TRAY',
+              seed,
+              pedMaterials
+            );
+            hawkerRig.mesh.position.set(initHawkerX, 0, 0.5);
+            marketGroup.add(hawkerRig.mesh);
+            peds.push({
+              ...hawkerRig,
+              role: 'ROAD_HAWKER',
+              baseX: initHawkerX,
+              currentX: initHawkerX,
+              baseZ: 0.5,
+              walkRangeZ: 3.1,
+              speed: 1.65,
+              phase: slot * 0.9,
+              reactedThisPass: false,
+            });
+          } else if (roleRoll === 1) {
+            // Commuter at the Kerb hailing Danfos
+            const hailX = side * 0.24;
+            const hailZ = -2.0;
+            const hailRig = this.buildPedestrian3D(
+              skinToneMat,
+              shirtMats[(seed + 4) % shirtMats.length],
+              pantsMat,
+              'NONE',
+              seed + 4,
+              pedMaterials
+            );
+            hailRig.mesh.position.set(hailX, 0, hailZ);
+            marketGroup.add(hailRig.mesh);
+            peds.push({
+              ...hailRig,
+              role: 'DANFO_HAILER',
+              baseX: hailX,
+              currentX: hailX,
+              baseZ: hailZ,
+              walkRangeZ: 0,
+              speed: 1.9,
+              phase: seed * 0.6,
+              reactedThisPass: false,
+            });
+          } else if (roleRoll === 2) {
+            // Interactive Road Jaywalker
+            const jayX = -side * 1.65;
+            const jayZ = 1.9;
+            const jayRig = this.buildPedestrian3D(
+              skinToneMat,
+              shirtMats[(seed + 3) % shirtMats.length],
+              pantsMat,
+              'NONE',
+              seed + 3,
+              pedMaterials
+            );
+            jayRig.mesh.position.set(jayX, 0, jayZ);
+            marketGroup.add(jayRig.mesh);
+            peds.push({
+              ...jayRig,
+              role: 'JAYWALKER',
+              baseX: jayX,
+              currentX: jayX,
+              baseZ: jayZ,
+              walkRangeZ: 0,
+              speed: 2.1,
+              phase: slot * 1.3 + (side > 0 ? 2.1 : 0),
+              reactedThisPass: false,
+            });
+          } else {
+            // LASTMA Traffic Officer
+            const lastmaRig = this.buildPedestrian3D(
+              skinToneMat,
+              sharedLastmaShirt,
+              darkTrimMat,
+              'LASTMA_BERET',
+              seed,
+              pedMaterials
+            );
+            const lx = side * 0.36;
+            lastmaRig.mesh.position.set(lx, 0, 2.0);
+            marketGroup.add(lastmaRig.mesh);
+            peds.push({
+              ...lastmaRig,
+              role: 'LASTMA',
+              baseX: lx,
+              currentX: lx,
+              baseZ: 2.0,
+              walkRangeZ: 0,
+              speed: 1.8,
+              phase: slot,
+              reactedThisPass: false,
+            });
+          }
         }
 
         this.scene.add(root);
@@ -3673,41 +4227,104 @@ export class AgberoRenderer3D {
     leftArm: THREE.Object3D;
     rightArm: THREE.Object3D;
   } {
+    // Lazy-init shared realistic painted human face & skin materials once
+    if (this.pedFaceMats.length === 0) {
+      const skinTones = ['#6B3E26', '#4E2A18', '#7D4B2E'];
+      for (const hex of skinTones) {
+        this.pedSkinMats.push(
+          new THREE.MeshStandardMaterial({ color: hex, roughness: 0.72, metalness: 0.04 })
+        );
+        this.pedFaceMats.push(
+          new THREE.MeshStandardMaterial({
+            map: this.createHumanFaceTexture(hex),
+            roughness: 0.68,
+            metalness: 0.04,
+          })
+        );
+      }
+    }
+
+    const toneIdx = Math.abs(seed) % this.pedFaceMats.length;
+    const realSkinMat = this.pedSkinMats[toneIdx] || skinMat;
+    const faceMat = this.pedFaceMats[toneIdx] || realSkinMat;
+
     const g = new THREE.Group();
 
-    const leftLeg = new THREE.Group();
-    leftLeg.position.set(-0.09, 0.72, 0);
-    const lLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.72, 0.16), pantsMat);
-    lLegMesh.position.y = -0.36;
-    leftLeg.add(lLegMesh);
+    // Soft ground contact shadow under feet so NPC never floats
+    const shadow = new THREE.Mesh(this.pedShadowGeo, this.pedShadowMat);
+    shadow.position.y = 0.015;
+    g.add(shadow);
 
-    const rightLeg = new THREE.Group();
-    rightLeg.position.set(0.09, 0.72, 0);
-    const rLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.72, 0.16), pantsMat);
-    rLegMesh.position.y = -0.36;
-    rightLeg.add(rLegMesh);
+    // 1. Human-Proportioned Tapered Legs + Sneakers with White Soles
+    const buildLeg = (xSign: -1 | 1) => {
+      const legGrp = new THREE.Group();
+      legGrp.position.set(xSign * 0.088, 0.76, 0);
+      const trouser = new THREE.Mesh(this.pedLegGeo, pantsMat);
+      trouser.position.y = -0.34;
+      const shoe = new THREE.Mesh(this.pedShoeGeo, this.pedShoeMat);
+      shoe.position.set(0, -0.71, 0.032);
+      const sole = new THREE.Mesh(this.pedSoleGeo, this.pedSoleMat);
+      sole.position.set(0, -0.75, 0.032);
+      legGrp.add(trouser, shoe, sole);
+      return legGrp;
+    };
+    const leftLeg = buildLeg(-1);
+    const rightLeg = buildLeg(1);
     g.add(leftLeg, rightLeg);
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.56, 0.22), shirtMat);
-    torso.position.y = 1.0;
+    // 2. Contoured Human Torso, Belt, Rounded Shoulders & Slender Neck
+    const belt = new THREE.Mesh(this.pedBeltGeo, this.pedBeltMat);
+    belt.scale.set(1.06, 1, 0.74);
+    belt.position.y = 0.79;
+    g.add(belt);
+
+    const torso = new THREE.Mesh(this.pedTorsoGeo, shirtMat);
+    torso.scale.set(1.12, 1, 0.72);
+    torso.position.y = 1.06;
     g.add(torso);
 
-    const leftArm = new THREE.Group();
-    leftArm.position.set(-0.23, 1.24, 0);
-    const lArmMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.52, 0.12), skinMat);
-    lArmMesh.position.y = -0.24;
-    leftArm.add(lArmMesh);
+    const shoulders = new THREE.Mesh(this.pedShoulderGeo, shirtMat);
+    shoulders.scale.set(1.16, 0.36, 0.7);
+    shoulders.position.y = 1.29;
+    g.add(shoulders);
 
-    const rightArm = new THREE.Group();
-    rightArm.position.set(0.23, 1.24, 0);
-    const rArmMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.52, 0.12), skinMat);
-    rArmMesh.position.y = -0.24;
-    rightArm.add(rArmMesh);
+    const neck = new THREE.Mesh(this.pedNeckGeo, realSkinMat);
+    neck.position.y = 1.36;
+    g.add(neck);
+
+    // 3. Articulated Human Arms (Short Shirt Sleeve + Skin Forearm + Rounded Hand)
+    const buildArm = (xSign: -1 | 1) => {
+      const armGrp = new THREE.Group();
+      armGrp.position.set(xSign * 0.22, 1.28, 0);
+      const sleeve = new THREE.Mesh(this.pedSleeveGeo, shirtMat);
+      sleeve.position.y = -0.09;
+      const forearm = new THREE.Mesh(this.pedForearmGeo, realSkinMat);
+      forearm.position.y = -0.31;
+      const hand = new THREE.Mesh(this.pedHandGeo, realSkinMat);
+      hand.position.y = -0.46;
+      armGrp.add(sleeve, forearm, hand);
+      return armGrp;
+    };
+    const leftArm = buildArm(-1);
+    const rightArm = buildArm(1);
     g.add(leftArm, rightArm);
 
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 7, 7), skinMat);
-    head.position.y = 1.44;
+    // 4. Sculpted Oval Human Head with Painted Face Texture (eyes, eyebrows, smile) + Hair / Gele
+    const head = new THREE.Mesh(this.pedHeadGeo, faceMat);
+    head.scale.set(0.92, 1.12, 1.0);
+    // Rotate sphere UV seam so painted face sits cleanly on +Z (front of character)
+    head.rotation.y = -Math.PI / 2;
+    head.position.y = 1.5;
     g.add(head);
+
+    if (propType === 'NONE' || propType === 'WHEELBARROW') {
+      const capMat =
+        seed % 3 === 0 ? this.pedGeleMats[seed % this.pedGeleMats.length] : this.pedHairMat;
+      const crown = new THREE.Mesh(this.pedHairGeo, capMat);
+      crown.scale.set(0.98, 0.72, 1.02);
+      crown.position.set(0, 1.57, -0.02);
+      g.add(crown);
+    }
 
     if (propType === 'HEAD_TRAY') {
       const tray = new THREE.Mesh(
@@ -4189,11 +4806,201 @@ export class AgberoRenderer3D {
             } else if (m.name === 'lagosShopfrontMat') {
               m.map = this.shopfrontTex;
               m.needsUpdate = true;
+            } else if (m.name === 'lagosPlazaMat') {
+              m.map = this.plazaTex;
+              m.needsUpdate = true;
+            } else if (m.name === 'lagosTownhouseMat') {
+              m.map = this.townhouseTex;
+              m.needsUpdate = true;
+            } else if (m.name === 'lagosContainerMat') {
+              m.map = this.containerTex;
+              m.needsUpdate = true;
             }
           }
         }
       }
     });
+  }
+
+  private createWeatheredPlasterTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    // Sun-baked Lagos concrete stucco base with subtle tropical vertical rain weathering
+    const g = ctx.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, '#D4C2AE');
+    g.addColorStop(0.7, '#E4D4C2');
+    g.addColorStop(1, '#AC8E76');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+    // Horizontal floor-slab concrete bands
+    ctx.fillStyle = 'rgba(72, 54, 42, 0.22)';
+    for (let y = 42; y < 240; y += 64) {
+      ctx.fillRect(0, y, 256, 6);
+    }
+    // Subtle weathered tropical rain streaks
+    for (let i = 0; i < 42; i++) {
+      const x = (i * 37) % 256;
+      const h = 30 + ((i * 53) % 110);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(68, 50, 38, 0.08)' : 'rgba(255, 244, 230, 0.06)';
+      ctx.fillRect(x, 0, 4 + (i % 5), h);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createHumanFaceTexture(skinHex: string): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+
+    // Base rich skin tone
+    ctx.fillStyle = skinHex;
+    ctx.fillRect(0, 0, 256, 128);
+
+    // Subtle warm cheek & forehead highlight centered on front UV (x = 128)
+    const faceGlow = ctx.createRadialGradient(128, 66, 6, 128, 66, 44);
+    faceGlow.addColorStop(0, 'rgba(255, 210, 175, 0.16)');
+    faceGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = faceGlow;
+    ctx.fillRect(0, 0, 256, 128);
+
+    // Hairline across top & back of head
+    ctx.fillStyle = '#140F0E';
+    ctx.fillRect(0, 0, 256, 32);
+    ctx.fillRect(0, 32, 74, 48);
+    ctx.fillRect(182, 32, 74, 48);
+
+    // Natural eyebrows
+    ctx.strokeStyle = '#140E0C';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(106, 52);
+    ctx.quadraticCurveTo(114, 48, 121, 52);
+    ctx.moveTo(135, 52);
+    ctx.quadraticCurveTo(142, 48, 150, 52);
+    ctx.stroke();
+
+    // Expressive eyes (sclera + dark iris + bright catchlight)
+    for (const ex of [114, 142]) {
+      ctx.fillStyle = '#F8FAFC';
+      ctx.beginPath();
+      ctx.ellipse(ex, 61, 6.2, 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#18100C';
+      ctx.beginPath();
+      ctx.arc(ex, 61, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(ex - 1.1, 59.8, 1.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Subtle nose bridge shadow
+    ctx.fillStyle = 'rgba(20, 10, 6, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(128, 73, 4.5, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Warm friendly smile
+    ctx.strokeStyle = '#2B1310';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(128, 82, 9.5, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+    ctx.fillStyle = '#F1F5F9';
+    ctx.beginPath();
+    ctx.arc(128, 83.5, 6.5, 0.18 * Math.PI, 0.82 * Math.PI);
+    ctx.fill();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createLampGlowTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+    g.addColorStop(0, 'rgba(255, 236, 170, 0.95)');
+    g.addColorStop(0.28, 'rgba(255, 185, 78, 0.45)');
+    g.addColorStop(0.65, 'rgba(255, 130, 40, 0.12)');
+    g.addColorStop(1, 'rgba(255, 120, 30, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createMotorcycleTireTreadTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+
+    // Deep charcoal vulcanized rubber base with subtle dusty Lagos road sheen in center
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#101014');
+    grad.addColorStop(0.32, '#242328');
+    grad.addColorStop(0.5, '#2E2B2A');
+    grad.addColorStop(0.68, '#242328');
+    grad.addColorStop(1, '#101014');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Circumferential center water-channel groove
+    ctx.fillStyle = '#070709';
+    ctx.fillRect(0, 122, 256, 12);
+
+    // High-contrast V-chevron motorcycle tread blocks around the circumference (X axis = around wheel!)
+    ctx.strokeStyle = '#060608';
+    ctx.lineWidth = 9;
+    ctx.lineCap = 'round';
+    for (let x = -32; x < 288; x += 32) {
+      // Upper V-groove
+      ctx.beginPath();
+      ctx.moveTo(x, 122);
+      ctx.lineTo(x + 22, 22);
+      ctx.stroke();
+
+      // Lower V-groove
+      ctx.beginPath();
+      ctx.moveTo(x, 134);
+      ctx.lineTo(x + 22, 234);
+      ctx.stroke();
+
+      // Subtle bright rubber highlight on the raised tread lug edge so spin motion pops clearly!
+      ctx.strokeStyle = 'rgba(130, 122, 114, 0.42)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x + 10, 114);
+      ctx.lineTo(x + 28, 30);
+      ctx.moveTo(x + 10, 142);
+      ctx.lineTo(x + 28, 226);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#060608';
+      ctx.lineWidth = 9;
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.repeat.set(3, 1);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
   }
 
   private createBlackWhiteKerbTexture(): THREE.CanvasTexture {
@@ -4614,6 +5421,8 @@ export class AgberoRenderer3D {
   }
 
   public dispose() {
+    this.modelLoader?.dispose();
+    this.envRenderTarget?.dispose();
     this.renderer.dispose();
   }
 }
