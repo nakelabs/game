@@ -625,6 +625,8 @@ export class AgberoGameEngine {
     interactionProgress: 0,
   };
   private missionCount = 0;
+  public deliveriesCompleted = 0;
+  public blackoutsSurvived = 0;
 
   public roadScrollOffset = 0;
   public barrierScrollOffset = 0;
@@ -874,6 +876,8 @@ export class AgberoGameEngine {
     this.bufferedLaneTimer = 0;
     this.brakeSpeedFactor = 1.0;
     this.missionCount = 0;
+    this.deliveriesCompleted = 0;
+    this.blackoutsSurvived = 0;
     this.mission = this.createIdleMission(2.2);
     this.roadScrollOffset = 0;
     this.barrierScrollOffset = 0;
@@ -1321,8 +1325,8 @@ export class AgberoGameEngine {
     const targetBrake = isInteracting
       ? 0.0
       : isActive && this.player.isBraking && this.boosterTimeRemaining <= 0
-      ? 0.62
-      : 1.0;
+        ? 0.62
+        : 1.0;
     const brakeLerp = isInteracting ? 15 : 10;
     this.brakeSpeedFactor += (targetBrake - this.brakeSpeedFactor) * Math.min(1, brakeLerp * safeDt);
     this.currentScrollSpeed = targetBaseSpeed * boostMultiplier * this.brakeSpeedFactor;
@@ -1500,6 +1504,7 @@ export class AgberoGameEngine {
               } else {
                 // Delivery Complete! Pay out Naira scaled by bike payout multiplier!
                 this.mission.completed = true;
+                this.deliveriesCompleted += 1;
                 const bikeSpec = BIKE_SKINS[this.saveData.selectedSkin] || BIKE_SKINS.RED_BOXER;
                 const payout = Math.round(this.mission.rewardNaira * bikeSpec.payoutMult);
                 this.cashEarned += payout;
@@ -2772,6 +2777,18 @@ export class AgberoGameEngine {
           normDist: Math.max(0, Math.min(1, (this.player.y - o.y) / 1450)),
           isBus: o.type === 'DANFO' || o.type === 'BRT',
         })),
+      deliveriesCompleted: this.deliveriesCompleted,
+      blackoutsSurvived: Math.max(
+        this.blackoutsSurvived,
+        Math.floor(this.distanceTraveled / 420)
+      ),
+      bikeName: (BIKE_SKINS[this.saveData.selectedSkin] || BIKE_SKINS.RED_BOXER).name,
+      routeLabel:
+        this.stageIndex >= 3
+          ? 'Ojuelegba → Victoria Island'
+          : this.stageIndex === 2
+          ? 'Ojuelegba → Obalende'
+          : 'Ojuelegba → Yaba',
       bossActive: this.bossDanfo.active && this.bossDanfo.timeRemaining > 0,
       bossTimeRemaining: Number(this.bossDanfo.timeRemaining.toFixed(1)),
       vipConvoyWarningLane:
@@ -2988,6 +3005,32 @@ export class AgberoGameEngine {
     this.drawSlipstreamDraftMeter(ctx);
     this.drawSpeechBubbles(ctx);
     this.drawFloatingCallouts(ctx);
+
+    // Subtle Radial Speed Lines at screen edges from 80+ KM/H (sells real Lagos rush-hour velocity!)
+    if (this.currentScrollSpeed > 440 && !this.isGameOver && this.mission.interactionType === 'NONE') {
+      const speedFactor = Math.min(1, (this.currentScrollSpeed - 440) / 500);
+      const isBoost = this.boosterTimeRemaining > 0;
+      const lineAlpha = isBoost ? 0.34 : 0.08 + speedFactor * 0.16;
+      ctx.save();
+      ctx.strokeStyle = isBoost
+        ? `rgba(0, 245, 212, ${lineAlpha})`
+        : `rgba(255, 232, 185, ${lineAlpha})`;
+      ctx.lineWidth = isBoost ? 2.4 : 1.5;
+      const cx = LOGICAL_WIDTH / 2;
+      const cy = LOGICAL_HEIGHT * 0.42;
+      const count = isBoost ? 14 : 8;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + (this.elapsedTime * 0.6) % 0.4;
+        const phase = (this.elapsedTime * (isBoost ? 4.8 : 2.6) + i * 0.37) % 1;
+        const rInner = 290 + phase * 180;
+        const rOuter = rInner + (isBoost ? 145 : 65 + speedFactor * 55);
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * rInner, cy + Math.sin(ang) * rInner);
+        ctx.lineTo(cx + Math.cos(ang) * rOuter, cy + Math.sin(ang) * rOuter);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     if (this.boosterTimeRemaining > 0) {
       ctx.strokeStyle = 'rgba(0, 245, 212, 0.45)';

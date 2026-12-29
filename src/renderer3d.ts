@@ -33,6 +33,8 @@ export class AgberoRenderer3D {
   private hemiLight: THREE.HemisphereLight;
   private bikeHeadlight: THREE.SpotLight;
   private bikeHeadlightTarget: THREE.Object3D;
+  private bikeHeadlightBeamMesh!: THREE.Mesh;
+  private bikeHeadlightBeamMat!: THREE.MeshBasicMaterial;
   private skyMesh: THREE.Mesh;
   private skyUniforms: {
     uTopColor: { value: THREE.Color };
@@ -101,6 +103,10 @@ export class AgberoRenderer3D {
     marketGroup: THREE.Group;
     poleTipWorld: THREE.Vector3;
     bulbMat: THREE.MeshBasicMaterial;
+    lampState: 'OK' | 'FLICKER' | 'DEAD';
+    lampHalo: THREE.Mesh;
+    lampCone: THREE.Mesh;
+    lampPool: THREE.Mesh;
     lastWrapZ: number;
     canopies: THREE.Mesh[];
     palmFronds: THREE.Object3D[];
@@ -263,7 +269,7 @@ export class AgberoRenderer3D {
     // Ground contact shadows (aoShadow / contactShadow) handle vehicle & bike grounding cleanly at 1/2 GPU cost
     this.renderer.shadowMap.enabled = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 0.96;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
@@ -418,12 +424,12 @@ export class AgberoRenderer3D {
 
     this.waterNormalTex = this.createProceduralWaterNormal();
 
-    // 2. Physically-Based Lighting Setup
-    this.hemiLight = new THREE.HemisphereLight('#FFB36B', '#1B1528', 1.15);
+    // 2. Unified Backlit Dusk Lighting with Cool Purple-Blue Twilight Shadow Fill
+    this.hemiLight = new THREE.HemisphereLight('#D97848', '#150D2C', 0.62);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight('#FFAE42', 2.45);
-    this.sunLight.position.set(-16, 18, -36);
+    this.sunLight = new THREE.DirectionalLight('#FF9442', 1.72);
+    this.sunLight.position.set(-5, 9.5, -52);
     this.sunLight.castShadow = false;
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 95;
@@ -594,6 +600,24 @@ export class AgberoRenderer3D {
     this.playerGroup.add(this.bikeHeadlight);
     this.playerGroup.add(this.bikeHeadlightTarget);
     this.bikeHeadlight.target = this.bikeHeadlightTarget;
+
+    // Projected Warm Golden Headlight Beam Cone on the Dusk Asphalt (2 triangles — zero GPU lag!)
+    this.bikeHeadlightBeamMat = new THREE.MeshBasicMaterial({
+      map: this.createHeadlightBeamTexture(),
+      color: '#FFE09A',
+      transparent: true,
+      opacity: 0.48,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    const beamGeo = new THREE.PlaneGeometry(4.4, 17.5);
+    beamGeo.rotateX(-Math.PI / 2);
+    this.bikeHeadlightBeamMesh = new THREE.Mesh(beamGeo, this.bikeHeadlightBeamMat);
+    this.bikeHeadlightBeamMesh.position.set(0, 0.042, -9.1);
+    this.playerGroup.add(this.bikeHeadlightBeamMesh);
 
     // 8. Special Boss & VIP Convoy 3D Vehicles + Horn Shockwave
     this.vipSuvGroup = this.buildVipArmoredSuv3D();
@@ -935,8 +959,22 @@ export class AgberoRenderer3D {
         engine
       );
       this.camera.lookAt(lookAhead.x, lookAhead.y + 1.05, -22);
-      // Subtle Dutch bank into motorcycle lane-carve so swerving feels natural & fluid
-      this.camera.rotation.z += -engine.player.tiltAngle * 0.045;
+      // Dynamic motorcycle weave bank + speed-reactive FOV kick to sell 84+ KM/H rush!
+      this.camera.rotation.z += -engine.player.tiltAngle * 0.088;
+      const speedNorm = Math.max(
+        0,
+        Math.min(1, (engine.currentScrollSpeed - 380) / 560)
+      );
+      const targetFov = engine.player.isBraking
+        ? 53
+        : isBoosting
+          ? 70
+          : 56 + speedNorm * 9.5;
+      const nextFov = this.camera.fov + (targetFov - this.camera.fov) * Math.min(1, 6.5 * safeDt);
+      if (Math.abs(nextFov - this.camera.fov) > 0.04) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
     }
 
     // Move directional shadow frustum with player X
@@ -958,35 +996,47 @@ export class AgberoRenderer3D {
 
   private updateStageLighting(stageMod: number, _engine: AgberoGameEngine) {
     if (stageMod === 0) {
-      // Stage 1: Ojuelegba Lagos Mainland Warm Pink-Amber Sunset
-      this.skyUniforms.uTopColor.value.set('#3A193C');
-      this.skyUniforms.uMidColor.value.set('#B0435B');
-      this.skyUniforms.uHorizonColor.value.set('#FFA15C');
+      // Stage 1: Ojuelegba Backlit Dusk Sunset with Cool Deep-Purple Twilight Shadow Fill
+      this.skyUniforms.uTopColor.value.set('#281030');
+      this.skyUniforms.uMidColor.value.set('#9E3B56');
+      this.skyUniforms.uHorizonColor.value.set('#FF964F');
       this.skyUniforms.uSunColor.value.set('#FFF5D6');
-      this.sunLight.color.set('#FFB86C');
-      this.hemiLight.color.set('#FFC48C');
-      (this.scene.fog as THREE.FogExp2).color.set('#823A4E');
-      this.waterMat.color.set('#281B34');
+      this.sunLight.color.set('#FF9442');
+      this.sunLight.intensity = 1.72;
+      this.hemiLight.color.set('#D97848');
+      this.hemiLight.groundColor.set('#150D2C');
+      this.hemiLight.intensity = 0.62;
+      (this.scene.fog as THREE.FogExp2).color.set('#5C273F');
+      this.waterMat.color.set('#1E132B');
+      if (this.bikeHeadlightBeamMat) this.bikeHeadlightBeamMat.opacity = 0.46;
     } else if (stageMod === 1) {
-      // Stage 2: Obalende Lagoon Causeway Golden-Violet Dusk
-      this.skyUniforms.uTopColor.value.set('#0E0B24');
-      this.skyUniforms.uMidColor.value.set('#472052');
+      // Stage 2: Obalende Lagoon Causeway Deep Golden-Violet Twilight
+      this.skyUniforms.uTopColor.value.set('#0B081E');
+      this.skyUniforms.uMidColor.value.set('#3E1A4A');
       this.skyUniforms.uHorizonColor.value.set('#F59E0B');
       this.skyUniforms.uSunColor.value.set('#FEF3C7');
-      this.sunLight.color.set('#FCD34D');
-      this.hemiLight.color.set('#C084FC');
-      (this.scene.fog as THREE.FogExp2).color.set('#25163B');
-      this.waterMat.color.set('#12223D');
+      this.sunLight.color.set('#FBBF24');
+      this.sunLight.intensity = 1.5;
+      this.hemiLight.color.set('#9E6AE6');
+      this.hemiLight.groundColor.set('#0D0922');
+      this.hemiLight.intensity = 0.56;
+      (this.scene.fog as THREE.FogExp2).color.set('#1E1233');
+      this.waterMat.color.set('#0F1D35');
+      if (this.bikeHeadlightBeamMat) this.bikeHeadlightBeamMat.opacity = 0.58;
     } else {
       // Stage 3: Victoria Island Night Market & Monsoon
-      this.skyUniforms.uTopColor.value.set('#050914');
-      this.skyUniforms.uMidColor.value.set('#142847');
+      this.skyUniforms.uTopColor.value.set('#040712');
+      this.skyUniforms.uMidColor.value.set('#11223E');
       this.skyUniforms.uHorizonColor.value.set('#38BDF8');
       this.skyUniforms.uSunColor.value.set('#BAE6FD');
-      this.sunLight.color.set('#93C5FD');
-      this.hemiLight.color.set('#60A5FA');
-      (this.scene.fog as THREE.FogExp2).color.set('#0F1F38');
-      this.waterMat.color.set('#0B1D33');
+      this.sunLight.color.set('#7DD3FC');
+      this.sunLight.intensity = 1.25;
+      this.hemiLight.color.set('#3B82F6');
+      this.hemiLight.groundColor.set('#060B18');
+      this.hemiLight.intensity = 0.48;
+      (this.scene.fog as THREE.FogExp2).color.set('#0C182E');
+      this.waterMat.color.set('#08172B');
+      if (this.bikeHeadlightBeamMat) this.bikeHeadlightBeamMat.opacity = 0.72;
     }
   }
 
@@ -1130,7 +1180,28 @@ export class AgberoRenderer3D {
 
       // Stage 1 & 3 show dense buildings + market stalls; Stage 2 alternates buildings with Lagoon vistas
       block.buildingGroup.visible = stageMod !== 1 || block.slotIndex % 2 === 0;
-      block.bulbMat.color.set(bulbHex);
+
+      // Realistic NEPA Streetlights: healthy amber glow, erratic faulty ballast flicker, or completely dead!
+      if (block.lampState === 'DEAD') {
+        block.bulbMat.color.set('#1E222B');
+        block.lampHalo.visible = false;
+        block.lampCone.visible = false;
+        block.lampPool.visible = false;
+      } else if (block.lampState === 'FLICKER') {
+        const t = this.animClock * 9.5 + block.slotIndex * 3.7 + block.side * 1.9;
+        const sputter =
+          Math.sin(t * 2.1) * Math.sin(t * 5.7) + Math.cos(t * 11.3) * 0.45;
+        const isLit = sputter > -0.18;
+        block.bulbMat.color.set(isLit ? bulbHex : '#2A2226');
+        block.lampHalo.visible = isLit;
+        block.lampCone.visible = isLit;
+        block.lampPool.visible = isLit;
+      } else {
+        block.bulbMat.color.set(bulbHex);
+        block.lampHalo.visible = true;
+        block.lampCone.visible = true;
+        block.lampPool.visible = true;
+      }
 
       // Detect block wrap back to horizon so jaywalkers reset cleanly for their next road crossing
       if (c.z < block.lastWrapZ - 40) {
@@ -1969,19 +2040,57 @@ export class AgberoRenderer3D {
     this.scarfMesh.position.set(-0.08, 0.52, 0.15);
     this.riderUpperBody.add(this.scarfMesh);
 
-    // 6. Power-Up 3D FX: Juju Shield Energy Sphere, Magnet Ring & Wheelie 2X Ring
+    // 6. Power-Up 3D FX: Sleek Fresnel-Rim Energy Shield (crystal clear center — zero wireframe clutter!)
+    const shieldMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.FrontSide,
+      uniforms: {
+        uColor: { value: new THREE.Color('#38BDF8') },
+      },
+      vertexShader: `
+        varying vec3 vNormal;
+        varying vec3 vViewDir;
+        void main() {
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormal = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        varying vec3 vNormal;
+        varying vec3 vViewDir;
+        void main() {
+          float fresnel = pow(1.0 - max(0.0, dot(vNormal, vViewDir)), 3.2);
+          float alpha = fresnel * 0.62;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+    });
     this.shieldSphereMesh = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(1.42, 2),
-      new THREE.MeshStandardMaterial({
+      new THREE.SphereGeometry(1.38, 24, 18),
+      shieldMat
+    );
+    // Crisp glowing ground ring around the bike reinforcing active shield cleanly
+    const shieldRingGeo = new THREE.RingGeometry(1.06, 1.22, 32);
+    shieldRingGeo.rotateX(-Math.PI / 2);
+    const shieldRing = new THREE.Mesh(
+      shieldRingGeo,
+      new THREE.MeshBasicMaterial({
         color: '#38BDF8',
-        emissive: '#0284C7',
-        emissiveIntensity: 0.65,
-        wireframe: true,
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.68,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
       })
     );
-    this.shieldSphereMesh.position.set(0, 0.95, 0);
+    shieldRing.position.y = -0.89;
+    this.shieldSphereMesh.add(shieldRing);
+    this.shieldSphereMesh.position.set(0, 0.95, 0.15);
     this.shieldSphereMesh.visible = false;
     root.add(this.shieldSphereMesh);
 
@@ -3562,16 +3671,60 @@ export class AgberoRenderer3D {
       (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.65 })
     );
     const sharedEmberMat = new THREE.MeshBasicMaterial({ color: '#FF5500' });
+    const palmFrondTex = this.createPalmFrondTexture();
     const sharedFrondMat = new THREE.MeshStandardMaterial({
-      color: '#1B5E20',
-      roughness: 0.62,
+      map: palmFrondTex,
+      color: '#2A6B2F',
+      alphaTest: 0.35,
+      roughness: 0.65,
       side: THREE.DoubleSide,
     });
     const sharedFrondLightMat = new THREE.MeshStandardMaterial({
-      color: '#2E7D32',
-      roughness: 0.58,
+      map: palmFrondTex,
+      color: '#438A3E',
+      alphaTest: 0.35,
+      roughness: 0.6,
       side: THREE.DoubleSide,
     });
+    const sharedLampConeMat = new THREE.MeshBasicMaterial({
+      color: '#FFB84D',
+      transparent: true,
+      opacity: 0.13,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const sharedStallShadowMat = new THREE.MeshBasicMaterial({
+      color: '#06040D',
+      transparent: true,
+      opacity: 0.64,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const sharedJerrycanYellow = new THREE.MeshStandardMaterial({
+      color: '#EAB308',
+      roughness: 0.42,
+    });
+    const sharedJerrycanRed = new THREE.MeshStandardMaterial({
+      color: '#B91C1C',
+      roughness: 0.45,
+    });
+    const sharedGenMat = new THREE.MeshStandardMaterial({
+      color: '#2563EB',
+      roughness: 0.5,
+      metalness: 0.38,
+    });
+    const sharedBulbStringMat = new THREE.MeshBasicMaterial({ color: '#FFE49E' });
+    const lampConeGeo = new THREE.ConeGeometry(1.75, 4.95, 10, 1, true);
+    const stallShadowGeo = new THREE.PlaneGeometry(1.85, 2.25).rotateX(-Math.PI / 2);
+    const stallTopGeo = new THREE.BoxGeometry(1.24, 0.08, 1.66);
+    const stallLegGeo = new THREE.BoxGeometry(0.08, 0.78, 0.08);
+    const jerrycanGeo = new THREE.BoxGeometry(0.28, 0.42, 0.18);
+    const genBodyGeo = new THREE.BoxGeometry(0.46, 0.38, 0.36);
+    const stoolTopGeo = new THREE.CylinderGeometry(0.18, 0.16, 0.06, 7);
+    const bulbDotGeo = new THREE.SphereGeometry(0.055, 5, 4);
     const sharedCoconutMat = new THREE.MeshStandardMaterial({
       color: '#5C3A21',
       roughness: 0.8,
@@ -3643,10 +3796,22 @@ export class AgberoRenderer3D {
         lampHead.position.set(poleX - side * 1.35, 5.15, -2.2);
         root.add(lampHead);
 
-        // Warm Golden Streetlamp Halo Glow (zero-cost additive billboard)
+        // Warm Golden Streetlamp Halo + Downward Volumetric Light Cone + Sidewalk Light Pool
+        const lampX = poleX - side * 1.35;
         const lampHalo = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), sharedLampGlowMat);
-        lampHalo.position.set(poleX - side * 1.35, 5.02, -2.2);
+        lampHalo.position.set(lampX, 5.02, -2.2);
         root.add(lampHalo);
+
+        const lampCone = new THREE.Mesh(lampConeGeo, sharedLampConeMat);
+        lampCone.position.set(lampX, 2.55, -2.2);
+        root.add(lampCone);
+
+        const lampPool = new THREE.Mesh(
+          new THREE.PlaneGeometry(3.4, 3.4).rotateX(-Math.PI / 2),
+          sharedLampGlowMat
+        );
+        lampPool.position.set(lampX, 0.045, -2.2);
+        root.add(lampPool);
 
         // 2. Architectural Lagos Buildings (Photorealistic 5-Archetype Mix + 3D Cornices, Awnings & Rooftop Detail)
         const archetype = (slot + (side > 0 ? 2 : 0)) % 5;
@@ -3889,18 +4054,32 @@ export class AgberoRenderer3D {
           buildingGroup.add(houseRoof);
         }
 
-        // 3. Streamlined Market Umbrellas, Display Counters, Suya Smoke & Swaying Palms
+        // 3. Asymmetric Grounded Market Stalls, Lagos Clutter (Jerrycans, Generators, Stools, Bulb Strings) & Organic Palms
         const canopies: THREE.Mesh[] = [];
         const palmFronds: THREE.Object3D[] = [];
         const smokePuffs: Array<{ mesh: THREE.Mesh; offsetPhase: number }> = [];
 
-        const stallCount = slot % 2 === 0 ? 2 : 1;
+        // Break left/right mirrored symmetry cleanly!
+        const asymKey = (slot * 3 + (side > 0 ? 1 : 0)) % 3;
+        const stallCount = asymKey === 0 ? 2 : asymKey === 1 ? 1 : 0;
         for (let u = 0; u < stallCount; u++) {
-          const uz = stallCount === 2 ? (u === 0 ? -2.4 : 2.3) : 0.4;
-          const ux = side * (2.35 + (u % 2) * 0.45);
+          const uz =
+            stallCount === 2
+              ? u === 0
+                ? -2.55 + (side > 0 ? 0.5 : 0)
+                : 2.15 - (side > 0 ? 0.45 : 0)
+              : side > 0
+                ? 1.05
+                : -0.65;
+          const ux = side * (2.3 + ((slot + u) % 2) * 0.48);
 
           const stallGrp = new THREE.Group();
           stallGrp.position.set(ux, 0, uz);
+
+          // Ground contact shadow pinning stall to the sidewalk
+          const sShadow = new THREE.Mesh(stallShadowGeo, sharedStallShadowMat);
+          sShadow.position.y = 0.02;
+          stallGrp.add(sShadow);
 
           const uPole = new THREE.Mesh(uPoleGeo, metalArmMat);
           uPole.position.y = 1.22;
@@ -3908,23 +4087,64 @@ export class AgberoRenderer3D {
 
           const canopy = new THREE.Mesh(
             canopyGeo,
-            umbrellaMats[(seed + u) % umbrellaMats.length]
+            umbrellaMats[(seed * 2 + u + (side > 0 ? 2 : 0)) % umbrellaMats.length]
           );
           canopy.position.y = 2.38;
-          canopy.rotation.z = side * -0.06;
+          canopy.rotation.z = side * -(0.05 + (u % 2) * 0.04);
           stallGrp.add(canopy);
           canopies.push(canopy);
 
+          // Layered wooden stall table (overhanging tabletop + recessed base + corner legs)
+          const tableTop = new THREE.Mesh(stallTopGeo, tableWoodMat);
+          tableTop.position.y = 0.8;
+          stallGrp.add(tableTop);
+
           const counter = new THREE.Mesh(stallCounterGeo, tableWoodMat);
-          counter.position.y = 0.4;
+          counter.scale.set(0.86, 0.82, 0.88);
+          counter.position.y = 0.36;
           stallGrp.add(counter);
+
+          for (const lx of [-0.5, 0.5]) {
+            for (const lz of [-0.68, 0.68]) {
+              const leg = new THREE.Mesh(stallLegGeo, darkTrimMat);
+              leg.position.set(lx, 0.39, lz);
+              stallGrp.add(leg);
+            }
+          }
 
           const crates = new THREE.Mesh(
             crateClusterGeo,
             sharedCrateMats[(seed + u) % sharedCrateMats.length]
           );
-          crates.position.y = 0.94;
+          crates.position.set(side * -0.1, 0.98, 0.12);
           stallGrp.add(crates);
+
+          // Authentic Lagos ground clutter beside stalls: Yellow/Red Jerrycans, Stool or Small Generator!
+          if ((seed + u) % 2 === 0) {
+            const keg1 = new THREE.Mesh(jerrycanGeo, sharedJerrycanYellow);
+            keg1.position.set(-side * 0.72, 0.21, 0.55);
+            keg1.rotation.y = 0.35;
+            const keg2 = new THREE.Mesh(jerrycanGeo, sharedJerrycanRed);
+            keg2.position.set(-side * 0.78, 0.21, 0.22);
+            keg2.rotation.y = -0.25;
+            stallGrp.add(keg1, keg2);
+          } else {
+            const gen = new THREE.Mesh(genBodyGeo, sharedGenMat);
+            gen.position.set(-side * 0.76, 0.19, -0.58);
+            gen.rotation.y = 0.18;
+            const stool = new THREE.Mesh(stoolTopGeo, tableWoodMat);
+            stool.position.set(side * 0.68, 0.42, 0.62);
+            stallGrp.add(gen, stool);
+          }
+
+          // Glowing warm market bulb dots strung under umbrella edge on alternating stalls
+          if ((slot + u) % 2 === 0) {
+            for (let b = -1; b <= 1; b++) {
+              const bulb = new THREE.Mesh(bulbDotGeo, sharedBulbStringMat);
+              bulb.position.set(-side * 0.65, 2.08, b * 0.48);
+              stallGrp.add(bulb);
+            }
+          }
 
           marketGroup.add(stallGrp);
         }
@@ -4128,6 +4348,14 @@ export class AgberoRenderer3D {
           }
         }
 
+        const lampRoll = (slot * 5 + (side > 0 ? 2 : 0)) % 7;
+        const lampState: 'OK' | 'FLICKER' | 'DEAD' =
+          lampRoll === 0 || lampRoll === 4
+            ? 'DEAD'
+            : lampRoll === 2 || lampRoll === 5
+              ? 'FLICKER'
+              : 'OK';
+
         this.scene.add(root);
         this.roadsideBlocks.push({
           slotIndex: slot,
@@ -4137,6 +4365,10 @@ export class AgberoRenderer3D {
           marketGroup,
           poleTipWorld: new THREE.Vector3(),
           bulbMat,
+          lampState,
+          lampHalo,
+          lampCone,
+          lampPool,
           lastWrapZ: 0,
           canopies,
           palmFronds,
@@ -4536,15 +4768,63 @@ export class AgberoRenderer3D {
   }
 
   private paint3LaneMarkings(ctx: CanvasRenderingContext2D, w: number, h: number) {
-    // Dark oil drip center streaks down each of the 3 lanes
+    // 1. Gritty Lagos Asphalt Weathering: Tar Repair Patches, Cracks & Dusty Curb Edge Debris!
+    // Warm laterite road dust & scattered grit hugging both striped kerb shoulders
+    const leftGrit = ctx.createLinearGradient(0, 0, w * 0.11, 0);
+    leftGrit.addColorStop(0, 'rgba(128, 78, 48, 0.55)');
+    leftGrit.addColorStop(0.55, 'rgba(92, 60, 40, 0.22)');
+    leftGrit.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = leftGrit;
+    ctx.fillRect(0, 0, w * 0.11, h);
+
+    const rightGrit = ctx.createLinearGradient(w, 0, w * 0.89, 0);
+    rightGrit.addColorStop(0, 'rgba(128, 78, 48, 0.55)');
+    rightGrit.addColorStop(0.55, 'rgba(92, 60, 40, 0.22)');
+    rightGrit.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rightGrit;
+    ctx.fillRect(w * 0.89, 0, w * 0.11, h);
+
+    // Dark repaired bitumen tar patches (gives unmistakable high-speed ground rush!)
+    const patches = [
+      { x: 140, y: 120, pw: 150, ph: 86 },
+      { x: 590, y: 310, pw: 190, ph: 112 },
+      { x: 240, y: 640, pw: 165, ph: 92 },
+      { x: 740, y: 790, pw: 145, ph: 118 },
+      { x: 410, y: 880, pw: 130, ph: 76 },
+    ];
+    for (const p of patches) {
+      ctx.fillStyle = 'rgba(10, 9, 16, 0.42)';
+      ctx.fillRect(p.x, p.y, p.pw, p.ph);
+      ctx.strokeStyle = 'rgba(6, 5, 10, 0.65)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(p.x, p.y, p.pw, p.ph);
+    }
+
+    // Fine irregular asphalt stress cracks across lanes
+    ctx.strokeStyle = 'rgba(5, 4, 9, 0.58)';
+    ctx.lineWidth = 2.2;
+    for (let c = 0; c < 14; c++) {
+      let cx = ((c * 197 + 73) % (w - 160)) + 80;
+      let cy = (c * 131 + 40) % h;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      for (let s = 0; s < 5; s++) {
+        cx += ((c + s) % 2 === 0 ? 1 : -1) * (14 + ((c * 17 + s * 23) % 24));
+        cy += 18 + ((c * 11 + s * 19) % 26);
+        ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+    }
+
+    // Dark oil drip center streaks & polished tire-wear tracks down each of the 3 lanes
     for (const laneFrac of [1 / 6, 3 / 6, 5 / 6]) {
       const lx = w * laneFrac;
-      const oilGrad = ctx.createLinearGradient(lx - 45, 0, lx + 45, 0);
+      const oilGrad = ctx.createLinearGradient(lx - 52, 0, lx + 52, 0);
       oilGrad.addColorStop(0, 'rgba(0,0,0,0)');
-      oilGrad.addColorStop(0.5, 'rgba(8,7,12,0.34)');
+      oilGrad.addColorStop(0.5, 'rgba(7,6,12,0.44)');
       oilGrad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = oilGrad;
-      ctx.fillRect(lx - 45, 0, 90, h);
+      ctx.fillRect(lx - 52, 0, 104, h);
     }
 
     // Worn Thermoplastic White Dashed Lane Dividers at 1/3 and 2/3 width + Cat's-Eye Studs
@@ -4921,6 +5201,83 @@ export class AgberoRenderer3D {
     ctx.beginPath();
     ctx.arc(128, 83.5, 6.5, 0.18 * Math.PI, 0.82 * Math.PI);
     ctx.fill();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createHeadlightBeamTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
+    // Soft conical motorcycle headlight pool fading smoothly forward along the asphalt
+    const grad = ctx.createLinearGradient(0, 512, 0, 0);
+    grad.addColorStop(0, 'rgba(255, 232, 165, 0.85)');
+    grad.addColorStop(0.28, 'rgba(255, 214, 130, 0.48)');
+    grad.addColorStop(0.68, 'rgba(255, 195, 100, 0.14)');
+    grad.addColorStop(1, 'rgba(255, 185, 85, 0)');
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(106, 512);
+    ctx.lineTo(150, 512);
+    ctx.lineTo(250, 0);
+    ctx.lineTo(6, 0);
+    ctx.closePath();
+    ctx.clip();
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 512);
+    ctx.restore();
+
+    // Soft side vignette so cone edges feather naturally
+    ctx.globalCompositeOperation = 'destination-in';
+    const sideMask = ctx.createRadialGradient(128, 390, 24, 128, 280, 220);
+    sideMask.addColorStop(0, 'rgba(255,255,255,1)');
+    sideMask.addColorStop(0.65, 'rgba(255,255,255,0.6)');
+    sideMask.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sideMask;
+    ctx.fillRect(0, 0, 256, 512);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createPalmFrondTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 128, 256);
+
+    // Central arching palm stem (rachis)
+    ctx.strokeStyle = '#365314';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(64, 252);
+    ctx.lineTo(64, 10);
+    ctx.stroke();
+
+    // Tapered organic tropical palm leaflets fanning out on both sides
+    for (let y = 24; y <= 238; y += 11) {
+      const t = (y - 24) / 214;
+      const span = Math.sin(t * Math.PI) * 56 + 6;
+      ctx.strokeStyle = y % 22 === 0 ? '#2E7D32' : '#1B5E20';
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = 'round';
+      // Left leaflet
+      ctx.beginPath();
+      ctx.moveTo(64, y);
+      ctx.quadraticCurveTo(64 - span * 0.55, y - 5, 64 - span, y + 8);
+      ctx.stroke();
+      // Right leaflet
+      ctx.beginPath();
+      ctx.moveTo(64, y);
+      ctx.quadraticCurveTo(64 + span * 0.55, y - 5, 64 + span, y + 8);
+      ctx.stroke();
+    }
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;

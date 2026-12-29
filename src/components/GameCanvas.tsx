@@ -6,6 +6,7 @@ import {
   soundFX,
 } from '../gameEngine';
 import { AgberoRenderer3D } from '../renderer3d';
+import { shareOrDownloadPosReceipt } from '../receiptGenerator';
 import { BikeSkinId, GameHUDData, PlayerSaveData } from '../types';
 import { GarageModal } from './GarageModal';
 import {
@@ -20,6 +21,7 @@ import {
   SpeakerHigh,
   SpeakerSlash,
   House,
+  Receipt,
 } from '@phosphor-icons/react';
 
 interface GameCanvasProps {
@@ -60,6 +62,10 @@ const INITIAL_HUD: GameHUDData = {
   missionReward: 550,
   playerLane: 1,
   minimapTraffic: [],
+  deliveriesCompleted: 0,
+  blackoutsSurvived: 0,
+  bikeName: 'Red Boxer 100',
+  routeLabel: 'Ojuelegba → Yaba',
   bossActive: false,
   bossTimeRemaining: 0,
   vipConvoyWarningLane: null,
@@ -103,6 +109,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const [drawerPreviewSkin, setDrawerPreviewSkin] = useState<BikeSkinId | null>(null);
   const [isMuted, setIsMuted] = useState(() => soundFX.isMuted);
   const [showControlsHint, setShowControlsHint] = useState(true);
+  const [receiptStatus, setReceiptStatus] = useState<'idle' | 'shared' | 'downloaded'>('idle');
+  const [isReceiptUnrolled, setIsReceiptUnrolled] = useState(false);
 
   useEffect(() => {
     isLobbyShowcaseRef.current = Boolean(isLobby || isLoadoutOpen);
@@ -146,12 +154,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
   useEffect(() => {
     if (hud.isGameOver) {
+      setIsReceiptUnrolled(false);
       const timer = window.setTimeout(() => {
         setShowFailureModal(true);
       }, 340);
       return () => window.clearTimeout(timer);
     } else {
       setShowFailureModal(false);
+      setIsReceiptUnrolled(false);
     }
   }, [hud.isGameOver]);
 
@@ -330,7 +340,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         showFailureModal
       ) {
         e.preventDefault();
-        handleRetryRun();
+        if (!isReceiptUnrolled) {
+          soundFX.playSwerve();
+          setIsReceiptUnrolled(true);
+        } else {
+          handleRetryRun();
+        }
       }
     };
 
@@ -352,7 +367,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [isActive, showFailureModal, isLoadoutOpen]);
+  }, [isActive, showFailureModal, isLoadoutOpen, isReceiptUnrolled]);
 
   // Intuitive Mobile UX:
   // - Swipe Left / Right OR simply Tap Left / Right half of the screen to steer!
@@ -403,8 +418,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     engineRef.current?.triggerHornBlast();
   };
 
+  const handleShareReceipt = async () => {
+    const result = await shareOrDownloadPosReceipt(hud);
+    setReceiptStatus(result);
+    window.setTimeout(() => setReceiptStatus('idle'), 2600);
+  };
+
   const handleRetryRun = () => {
     setShowFailureModal(false);
+    setReceiptStatus('idle');
     setIsLoadoutOpen(false);
     if (engineRef.current) {
       engineRef.current.resetRun(initialGracePeriodMs);
@@ -466,13 +488,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       {/* GTA 6-Style Peripheral HUD (Clean Open Sky & Road Center, Corner Clusters) */}
       <div
-        className={`absolute inset-0 z-10 pointer-events-none transition-opacity duration-300 ${
-          isActive && !isLobby ? 'opacity-100' : 'opacity-0'
-        }`}
+        className={`absolute inset-0 z-10 pointer-events-none transition-opacity duration-300 ${isActive && !isLobby ? 'opacity-100' : 'opacity-0'
+          }`}
       >
         {/* TOP-LEFT: Ultra-Clean Compact Dispatch Request Card & Active Objective Pill */}
         {!hud.isGameOver && hud.missionPhase === 'OFFER' && hud.missionTitle && (
-          <div className="pointer-events-auto absolute top-[max(0.85rem,env(safe-area-inset-top))] left-4 sm:top-6 sm:left-7 bg-[#0A0B10]/94 border border-white/12 rounded-2xl w-[236px] sm:w-[272px] shadow-[0_12px_32px_rgba(0,0,0,0.65)] overflow-hidden">
+          <div className="pointer-events-auto absolute top-[max(0.85rem,env(safe-area-inset-top))] left-4 sm:top-6 sm:left-7 bg-[#05060A]/96 border border-white/16 rounded-2xl w-[236px] sm:w-[272px] shadow-[0_14px_38px_rgba(0,0,0,0.82)] overflow-hidden">
             <div className="px-3.5 pt-3 pb-2.5">
               {/* Row 1: Order Title + Payout & Timer */}
               <div className="flex items-start justify-between gap-2">
@@ -535,18 +556,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         {!hud.isGameOver &&
           (hud.missionPhase === 'PICKUP' || hud.missionPhase === 'DROPOFF') &&
           hud.missionTitle && (
-            <div className="absolute top-[max(0.85rem,env(safe-area-inset-top))] left-4 sm:top-6 sm:left-7 bg-[#0A0B10]/92 border border-white/12 rounded-xl px-3 py-2 max-w-[228px] sm:max-w-[260px] shadow-xl">
+            <div className="absolute top-[max(0.85rem,env(safe-area-inset-top))] left-4 sm:top-6 sm:left-7 bg-[#05060A]/95 border border-white/16 rounded-xl px-3 py-2 max-w-[228px] sm:max-w-[260px] shadow-[0_12px_28px_rgba(0,0,0,0.78)]">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      hud.missionPhase === 'PICKUP' ? 'bg-sky-400' : 'bg-[#F5C400]'
-                    }`}
+                    className={`w-1.5 h-1.5 rounded-full ${hud.missionPhase === 'PICKUP' ? 'bg-sky-400' : 'bg-[#F5C400]'
+                      }`}
                   />
                   <span
-                    className={`text-[9px] font-bold uppercase tracking-[0.14em] ${
-                      hud.missionPhase === 'PICKUP' ? 'text-sky-400' : 'text-[#F5C400]'
-                    }`}
+                    className={`text-[9px] font-bold uppercase tracking-[0.14em] ${hud.missionPhase === 'PICKUP' ? 'text-sky-400' : 'text-[#F5C400]'
+                      }`}
                   >
                     {hud.missionPhase === 'PICKUP' ? 'Pickup Parcel' : 'Drop-Off'}
                   </span>
@@ -566,15 +585,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 </span>
                 {hud.missionDistanceLeft <= 160 && hud.missionTargetLane !== null && (
                   <span
-                    className={`font-bold ${
-                      hud.missionPhase === 'PICKUP' ? 'text-sky-400' : 'text-[#F5C400]'
-                    }`}
+                    className={`font-bold ${hud.missionPhase === 'PICKUP' ? 'text-sky-400' : 'text-[#F5C400]'
+                      }`}
                   >
                     {hud.missionTargetLane === 0
                       ? '← LEFT'
                       : hud.missionTargetLane === 1
-                      ? 'CENTER'
-                      : 'RIGHT →'}
+                        ? 'CENTER'
+                        : 'RIGHT →'}
                   </span>
                 )}
               </div>
@@ -599,7 +617,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               type="button"
               onClick={handleToggleMute}
               title={isMuted ? 'Unmute Sound' : 'Mute Sound'}
-              className="pointer-events-auto p-2 rounded-lg bg-[#111114]/70 hover:bg-white/20 backdrop-blur-md border border-white/10 text-white/85 hover:text-white transition-colors cursor-pointer"
+              className="pointer-events-auto p-2 rounded-lg bg-[#05060A]/92 hover:bg-white/20 border border-white/14 text-white/85 hover:text-white transition-colors cursor-pointer"
             >
               {isMuted ? (
                 <SpeakerSlash weight="bold" className="w-4 h-4" />
@@ -646,11 +664,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 }}
                 onPointerLeave={() => engineRef.current?.setWheelie(false)}
                 onPointerCancel={() => engineRef.current?.setWheelie(false)}
-                className={`pointer-events-auto px-3 py-2 rounded-xl font-semibold text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer border ${
-                  hud.isWheelie
-                    ? 'bg-[#F5C400] text-neutral-950 border-[#F5C400] scale-95'
-                    : 'bg-[#0B0C12]/88 hover:bg-[#141620] text-white/90 border-white/15'
-                }`}
+                className={`pointer-events-auto px-3 py-2 rounded-xl font-semibold text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer border ${hud.isWheelie
+                  ? 'bg-[#F5C400] text-neutral-950 border-[#F5C400] scale-95'
+                  : 'bg-[#0B0C12]/88 hover:bg-[#141620] text-white/90 border-white/15'
+                  }`}
               >
                 <Flame
                   weight="fill"
@@ -671,18 +688,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 }}
                 onPointerLeave={() => engineRef.current?.setBraking(false)}
                 onPointerCancel={() => engineRef.current?.setBraking(false)}
-                className={`pointer-events-auto px-3 py-2 rounded-xl font-semibold text-xs uppercase tracking-wider transition-all cursor-pointer border ${
-                  hud.isBraking
-                    ? 'bg-white text-neutral-950 border-white scale-95'
-                    : 'bg-[#0B0C12]/88 hover:bg-[#141620] text-white/80 border-white/15'
-                }`}
+                className={`pointer-events-auto px-3 py-2 rounded-xl font-semibold text-xs uppercase tracking-wider transition-all cursor-pointer border ${hud.isBraking
+                  ? 'bg-white text-neutral-950 border-white scale-95'
+                  : 'bg-[#0B0C12]/88 hover:bg-[#141620] text-white/80 border-white/15'
+                  }`}
               >
                 Brake
               </button>
             </div>
 
             {/* Crisp GTA / Waze-Style Vector SVG Lagos Street GPS Mini-Map */}
-            <div className="w-[172px] sm:w-[210px] bg-[#0A0B10]/94 border border-white/14 rounded-2xl overflow-hidden shadow-[0_12px_32px_rgba(0,0,0,0.65)]">
+            <div className="w-[172px] sm:w-[210px] bg-[#05060A]/96 border border-white/16 rounded-2xl overflow-hidden shadow-[0_14px_38px_rgba(0,0,0,0.82)]">
               <div className="relative w-full h-[106px] sm:h-[118px] bg-[#0E1118]">
                 <svg
                   viewBox="0 0 200 116"
@@ -780,11 +796,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   </span>
                   {(hud.missionPhase === 'PICKUP' || hud.missionPhase === 'DROPOFF') && (
                     <span
-                      className={`px-1.5 py-0.5 rounded bg-[#0A0B10]/85 border font-mono text-[8px] font-bold ${
-                        hud.missionPhase === 'PICKUP'
-                          ? 'border-sky-400/40 text-sky-400'
-                          : 'border-[#F5C400]/40 text-[#F5C400]'
-                      }`}
+                      className={`px-1.5 py-0.5 rounded bg-[#0A0B10]/85 border font-mono text-[8px] font-bold ${hud.missionPhase === 'PICKUP'
+                        ? 'border-sky-400/40 text-sky-400'
+                        : 'border-[#F5C400]/40 text-[#F5C400]'
+                        }`}
                     >
                       {hud.missionPhase === 'PICKUP' ? 'PICKUP' : 'DROP'} • {hud.missionDistanceLeft}m
                     </span>
@@ -803,68 +818,68 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   </span>
                 </div>
 
-              {/* Stage Route Progress Strip */}
-              <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden mt-1.5">
-                <div
-                  className="h-full bg-[#F5C400] rounded-full transition-all duration-150"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      Math.max(4, ((2500 - hud.distanceRemaining) / 2500) * 100)
-                    )}%`,
-                  }}
-                />
-              </div>
-
-              {/* Thin GTA-Style Active Power-Up Bars (Shield / Nitro / Magnet) */}
-              {(hud.hasShield || hud.boosterTimeRemaining > 0 || hud.magnetTimeRemaining > 0) && (
-                <div className="flex flex-col gap-1.5 mt-2 pt-2 border-t border-white/10">
-                  {hud.hasShield && (
-                    <div className="flex items-center gap-1.5">
-                      <ShieldCheck weight="fill" className="w-3 h-3 text-white shrink-0" />
-                      <div className="flex-1 h-1 bg-white/15 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-white rounded-full"
-                          style={{ width: `${Math.min(100, (hud.shieldTimeRemaining / 14) * 100)}%` }}
-                        />
-                      </div>
-                      <span className="font-mono text-[9px] text-white/75 w-6 text-right">
-                        {hud.shieldTimeRemaining.toFixed(0)}s
-                      </span>
-                    </div>
-                  )}
-
-                  {hud.boosterTimeRemaining > 0 && (
-                    <div className="flex items-center gap-1.5">
-                      <Flame weight="fill" className="w-3 h-3 text-[#F5C400] shrink-0" />
-                      <div className="flex-1 h-1 bg-white/15 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-[#F5C400] rounded-full"
-                          style={{ width: `${Math.min(100, (hud.boosterTimeRemaining / 6) * 100)}%` }}
-                        />
-                      </div>
-                      <span className="font-mono text-[9px] text-[#F5C400] w-6 text-right">
-                        {hud.boosterTimeRemaining.toFixed(1)}s
-                      </span>
-                    </div>
-                  )}
-
-                  {hud.magnetTimeRemaining > 0 && (
-                    <div className="flex items-center gap-1.5">
-                      <Magnet weight="duotone" className="w-3 h-3 text-white/80 shrink-0" />
-                      <div className="flex-1 h-1 bg-white/15 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-white/80 rounded-full"
-                          style={{ width: `${Math.min(100, (hud.magnetTimeRemaining / 12) * 100)}%` }}
-                        />
-                      </div>
-                      <span className="font-mono text-[9px] text-white/75 w-6 text-right">
-                        {hud.magnetTimeRemaining.toFixed(0)}s
-                      </span>
-                    </div>
-                  )}
+                {/* Stage Route Progress Strip */}
+                <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden mt-1.5">
+                  <div
+                    className="h-full bg-[#F5C400] rounded-full transition-all duration-150"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.max(4, ((2500 - hud.distanceRemaining) / 2500) * 100)
+                      )}%`,
+                    }}
+                  />
                 </div>
-              )}
+
+                {/* Thin GTA-Style Active Power-Up Bars (Shield / Nitro / Magnet) */}
+                {(hud.hasShield || hud.boosterTimeRemaining > 0 || hud.magnetTimeRemaining > 0) && (
+                  <div className="flex flex-col gap-1.5 mt-2 pt-2 border-t border-white/10">
+                    {hud.hasShield && (
+                      <div className="flex items-center gap-1.5">
+                        <ShieldCheck weight="fill" className="w-3 h-3 text-white shrink-0" />
+                        <div className="flex-1 h-1 bg-white/15 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-white rounded-full"
+                            style={{ width: `${Math.min(100, (hud.shieldTimeRemaining / 14) * 100)}%` }}
+                          />
+                        </div>
+                        <span className="font-mono text-[9px] text-white/75 w-6 text-right">
+                          {hud.shieldTimeRemaining.toFixed(0)}s
+                        </span>
+                      </div>
+                    )}
+
+                    {hud.boosterTimeRemaining > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        <Flame weight="fill" className="w-3 h-3 text-[#F5C400] shrink-0" />
+                        <div className="flex-1 h-1 bg-white/15 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-[#F5C400] rounded-full"
+                            style={{ width: `${Math.min(100, (hud.boosterTimeRemaining / 6) * 100)}%` }}
+                          />
+                        </div>
+                        <span className="font-mono text-[9px] text-[#F5C400] w-6 text-right">
+                          {hud.boosterTimeRemaining.toFixed(1)}s
+                        </span>
+                      </div>
+                    )}
+
+                    {hud.magnetTimeRemaining > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        <Magnet weight="duotone" className="w-3 h-3 text-white/80 shrink-0" />
+                        <div className="flex-1 h-1 bg-white/15 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-white/80 rounded-full"
+                            style={{ width: `${Math.min(100, (hud.magnetTimeRemaining / 12) * 100)}%` }}
+                          />
+                        </div>
+                        <span className="font-mono text-[9px] text-white/75 w-6 text-right">
+                          {hud.magnetTimeRemaining.toFixed(0)}s
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -878,11 +893,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               type="button"
               onClick={handleHornClick}
               disabled={hud.hornCharge < 100}
-              className={`pointer-events-auto relative overflow-hidden px-3.5 py-2 rounded-xl font-semibold text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer border ${
-                hud.hornCharge >= 100
-                  ? 'bg-[#F5C400] hover:bg-[#FFD01A] text-neutral-950 border-[#F5C400]'
-                  : 'bg-[#0B0C12]/88 text-white/45 border-white/10 cursor-not-allowed'
-              }`}
+              className={`pointer-events-auto relative overflow-hidden px-3.5 py-2 rounded-xl font-semibold text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer border ${hud.hornCharge >= 100
+                ? 'bg-[#F5C400] hover:bg-[#FFD01A] text-neutral-950 border-[#F5C400]'
+                : 'bg-[#0B0C12]/88 text-white/45 border-white/10 cursor-not-allowed'
+                }`}
             >
               {hud.hornCharge < 100 && (
                 <div
@@ -897,7 +911,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             </button>
 
             {/* GTA 6 Digital Speedometer & 12-Segment RPM Velocity Strip */}
-            <div className="flex flex-col items-end bg-[#0B0C12]/90 border border-white/12 rounded-xl px-3.5 py-2 shadow-xl min-w-[124px] sm:min-w-[148px]">
+            <div className="flex flex-col items-end bg-[#05060A]/96 border border-white/16 rounded-xl px-3.5 py-2 shadow-[0_12px_28px_rgba(0,0,0,0.8)] min-w-[124px] sm:min-w-[148px]">
               <div className="flex items-baseline gap-1.5">
                 <span className="font-mono font-black italic text-3xl sm:text-4xl leading-none text-white tabular-nums tracking-tighter">
                   {hud.speedKmh}
@@ -917,13 +931,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   return (
                     <div
                       key={idx}
-                      className={`h-1.5 flex-1 rounded-[2px] transition-colors ${
-                        isLit
-                          ? isHighRpm
-                            ? 'bg-[#F5C400]'
-                            : 'bg-white'
-                          : 'bg-white/12'
-                      }`}
+                      className={`h-1.5 flex-1 rounded-[2px] transition-colors ${isLit
+                        ? isHighRpm
+                          ? 'bg-[#F5C400]'
+                          : 'bg-white'
+                        : 'bg-white/12'
+                        }`}
                     />
                   );
                 })}
@@ -933,110 +946,235 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         )}
       </div>
 
-      {/* Minimalist, Modern Post-Run Card (3-color palette: Matte Charcoal, White, Gold) */}
+      {/* Pure Curled & Torn-Edge Nigerian POS Thermal Receipt (Starts Rolled Up -> Tap to Unroll!) */}
       {showFailureModal && !isLoadoutOpen && (
-        <div className="absolute inset-0 z-20 bg-neutral-950/75 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
-          <div className="w-full max-w-[360px] bg-[#111114]/95 border border-white/10 rounded-2xl p-6 shadow-2xl">
-            {/* Header */}
-            <div className="text-center">
-              {hud.isNewRecord ? (
-                <div className="inline-flex items-center gap-1.5 bg-[#F5C400]/15 text-[#F5C400] text-[11px] font-semibold px-3 py-1 rounded-full mb-2">
-                  <Trophy weight="fill" className="w-3.5 h-3.5" />
-                  <span>New Personal Best</span>
+        <div
+          className="absolute inset-0 z-20 bg-black/72 flex items-center justify-center p-4 animate-fadeIn"
+          onClick={() => {
+            if (!isReceiptUnrolled) {
+              soundFX.playSwerve();
+              setIsReceiptUnrolled(true);
+            }
+          }}
+        >
+          {/* Hidden SVG clipPath defining jagged torn top/bottom + organic bendy/curled left & right paper sides */}
+          <svg width="0" height="0" className="absolute" aria-hidden="true">
+            <defs>
+              <clipPath id="tornCurledReceiptClip" clipPathUnits="objectBoundingBox">
+                <path d="M 0.014,0.018 L 0.045,0.003 L 0.08,0.017 L 0.118,0.002 L 0.155,0.016 L 0.195,0.004 L 0.235,0.017 L 0.275,0.002 L 0.315,0.016 L 0.355,0.003 L 0.395,0.017 L 0.435,0.002 L 0.478,0.016 L 0.52,0.003 L 0.562,0.017 L 0.605,0.002 L 0.648,0.016 L 0.69,0.004 L 0.732,0.017 L 0.775,0.002 L 0.818,0.016 L 0.86,0.003 L 0.902,0.017 L 0.945,0.003 L 0.986,0.018 C 0.999,0.22 0.974,0.44 0.988,0.68 C 0.998,0.82 0.982,0.92 0.986,0.982 L 0.955,0.997 L 0.92,0.983 L 0.882,0.998 L 0.845,0.984 L 0.805,0.996 L 0.765,0.983 L 0.725,0.998 L 0.685,0.984 L 0.645,0.997 L 0.605,0.983 L 0.565,0.998 L 0.522,0.984 L 0.48,0.997 L 0.438,0.983 L 0.395,0.998 L 0.352,0.984 L 0.31,0.996 L 0.268,0.983 L 0.225,0.998 L 0.182,0.984 L 0.14,0.997 L 0.098,0.983 L 0.055,0.997 L 0.014,0.982 C 0.002,0.80 0.026,0.56 0.010,0.34 C 0.001,0.20 0.018,0.09 0.014,0.018 Z" />
+              </clipPath>
+            </defs>
+          </svg>
+
+          <div
+            className={`w-full max-w-[344px] flex flex-col items-center transition-transform duration-500 ease-out drop-shadow-[0_26px_48px_rgba(0,0,0,0.85)] ${
+              isReceiptUnrolled ? '-rotate-[1deg]' : 'rotate-[1.5deg] cursor-pointer hover:scale-[1.03]'
+            }`}
+          >
+            {/* Unrolling Thermal Paper Receipt Container */}
+            <div
+              className="w-full overflow-hidden transition-[max-height] duration-[620ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{ maxHeight: isReceiptUnrolled ? '760px' : '82px' }}
+            >
+              {/* Single Organic Curled Thermal Paper Receipt Slip */}
+              <div
+                className="relative w-full bg-[#FAF6EC] text-[#141418] px-6 py-7 font-mono"
+                style={{ clipPath: 'url(#tornCurledReceiptClip)' }}
+              >
+                {/* Subtle Paper-Roll Curl Shading & Crease Lighting Overlay */}
+                <div
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(180deg, rgba(120,96,60,0.09) 0%, rgba(255,255,255,0.18) 18%, rgba(110,85,50,0.06) 44%, rgba(255,255,255,0.14) 68%, rgba(95,72,42,0.12) 100%)',
+                  }}
+                />
+                <div className="relative z-10">
+                  {/* Merchant Header */}
+                <div className="text-center pb-2.5 border-b border-dashed border-neutral-400">
+                  {hud.isNewRecord && (
+                    <div className="inline-flex items-center gap-1 bg-[#141418] text-[#F5C400] text-[9px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-sm mb-1.5">
+                      <Trophy weight="fill" className="w-3 h-3" />
+                      <span>New Personal Best</span>
+                    </div>
+                  )}
+                  <div className="font-black text-xl tracking-[0.12em] leading-none">
+                    AGBERO EXPRESS
+                  </div>
+                  <div className="text-[10px] font-bold text-neutral-500 uppercase tracking-widest mt-1">
+                    {hud.routeLabel}
+                  </div>
                 </div>
-              ) : (
-                <span className="text-[11px] font-medium uppercase tracking-widest text-white/45">
-                  {hud.stageName}
-                </span>
-              )}
 
-              <h2 className="text-2xl font-bold tracking-tight text-white mt-1">
-                Delivery Failed
-              </h2>
-            </div>
+                {/* Big Total Earnings */}
+                <div className="text-center py-3 border-b border-dashed border-neutral-400">
+                  <div className="text-[9px] font-bold uppercase tracking-[0.18em] text-neutral-500">
+                    Total Run Earnings
+                  </div>
+                  <div className="font-black text-4xl tracking-tight text-[#141418] tabular-nums mt-0.5">
+                    ₦{hud.cashEarned.toLocaleString()}
+                  </div>
+                </div>
 
-            {/* Clean 2-Column Run Metrics */}
-            <div className="grid grid-cols-2 my-5 bg-white/[0.03] py-3.5 px-4 rounded-xl border border-white/[0.08]">
-              <div className="flex flex-col items-center">
-                <span className="text-[11px] text-white/45">Earned</span>
-                <span className="font-mono font-bold text-xl text-[#F5C400] mt-0.5 tabular-nums">
-                  +₦{hud.cashEarned.toLocaleString()}
-                </span>
-              </div>
+                {/* Thermal Line Items */}
+                <div className="py-2.5 space-y-1.5 text-[11px] border-b border-dashed border-neutral-400">
+                  <div className="flex justify-between">
+                    <span className="text-neutral-500 font-bold">BIKE</span>
+                    <span className="font-bold uppercase">{hud.bikeName}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-neutral-500 font-bold">DISTANCE</span>
+                    <span className="font-bold tabular-nums">{hud.distanceTraveled.toLocaleString()}m</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-neutral-500 font-bold">NEAR MISSES</span>
+                    <span className="font-bold tabular-nums">{hud.nearMissCount}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-neutral-500 font-bold">BLACKOUTS SURVIVED</span>
+                    <span className="font-bold tabular-nums">{hud.blackoutsSurvived}</span>
+                  </div>
+                </div>
 
-              <div className="flex flex-col items-center border-l border-white/10">
-                <span className="text-[11px] text-white/45">Distance</span>
-                <span className="font-mono font-bold text-xl text-white mt-0.5 tabular-nums">
-                  {hud.distanceTraveled.toLocaleString()}m
-                </span>
-              </div>
-            </div>
-
-            {/* Clean Action Stack */}
-            <div className="flex flex-col gap-2">
-              {hud.canRevive && (
-                <button
-                  type="button"
-                  onClick={handleReviveRun}
-                  className="w-full py-3 px-4 bg-white hover:bg-neutral-100 active:scale-[0.99] text-neutral-950 font-semibold text-sm rounded-xl flex items-center justify-between transition-all cursor-pointer"
+                {/* Stamped POS Status Box */}
+                <div
+                  className={`my-3 py-2 px-2.5 border-2 text-center font-black text-xs tracking-wider uppercase ${
+                    hud.isVictory
+                      ? 'border-emerald-700 text-emerald-700 bg-emerald-700/5'
+                      : 'border-red-700 text-red-700 bg-red-700/5'
+                  }`}
                 >
-                  <span className="flex items-center gap-2">
-                    <ShieldCheck weight="fill" className="w-4 h-4" />
-                    <span>Settle LASTMA & Continue</span>
-                  </span>
-                  <span className="font-mono text-xs font-bold text-neutral-600">
-                    -₦{hud.reviveCost}
-                  </span>
-                </button>
-              )}
+                  {hud.isVictory
+                    ? 'STATUS: APPROVED'
+                    : `CRASHED AT ${hud.speedKmh} KM/H`}
+                </div>
 
-              <button
-                type="button"
-                onClick={handleRetryRun}
-                className="w-full py-3 px-4 bg-[#F5C400] hover:bg-[#FFD01A] active:scale-[0.99] text-neutral-950 font-bold text-sm rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer"
-              >
-                <ArrowCounterClockwise weight="bold" className="w-4 h-4" />
-                <span>Retry Run</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsLoadoutOpen(true)}
-                className="w-full py-2.5 px-4 bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 text-white font-medium text-xs rounded-xl flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-2">
-                  <SlidersHorizontal weight="bold" className="w-4 h-4 text-white/75" />
-                  <span>Loadout</span>
-                </span>
-                <span className="font-mono text-xs text-[#F5C400]">
-                  ₦{hud.walletNaira.toLocaleString()}
-                </span>
-              </button>
-
-              <div className="grid grid-cols-2 gap-2 pt-0.5">
-                {onReturnToLobby && (
+                {/* Action Buttons Cleanly Printed on Receipt */}
+                <div className="flex flex-col gap-1.5 pt-0.5 font-sans">
                   <button
                     type="button"
-                    onClick={handleReturnToLobbyClick}
-                    className="py-2.5 px-3 bg-white/[0.03] hover:bg-white/[0.08] text-white/65 hover:text-white font-medium text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    onClick={handleRetryRun}
+                    className="w-full py-2.5 px-4 bg-[#141418] hover:bg-black active:scale-[0.99] text-[#F5C400] font-black text-xs uppercase tracking-wider rounded-lg flex items-center justify-center gap-2 transition-all cursor-pointer"
                   >
-                    <House weight="duotone" className="w-4 h-4" />
-                    <span>Lobby</span>
+                    <ArrowCounterClockwise weight="bold" className="w-4 h-4" />
+                    <span>Retry Run</span>
                   </button>
-                )}
 
-                {onRewatchIntro && (
-                  <button
-                    type="button"
-                    onClick={handleRewatchIntroClick}
-                    className="py-2.5 px-3 bg-white/[0.03] hover:bg-white/[0.08] text-white/65 hover:text-white font-medium text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <FilmStrip weight="duotone" className="w-4 h-4" />
-                    <span>Intro Video</span>
-                  </button>
-                )}
+                  {hud.canRevive && (
+                    <button
+                      type="button"
+                      onClick={handleReviveRun}
+                      className="w-full py-2 px-3 bg-[#F5C400] hover:bg-[#ffd538] active:scale-[0.99] text-[#141418] font-bold text-xs rounded-lg flex items-center justify-between transition-all cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <ShieldCheck weight="fill" className="w-4 h-4" />
+                        <span>Settle LASTMA</span>
+                      </span>
+                      <span className="font-mono text-[11px] font-black">
+                        -₦{hud.reviveCost}
+                      </span>
+                    </button>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleShareReceipt}
+                      className="py-2 px-2.5 bg-neutral-900/10 hover:bg-neutral-900/18 text-[#141418] font-bold text-[11px] rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Receipt weight="bold" className="w-3.5 h-3.5" />
+                      <span>
+                        {receiptStatus === 'shared'
+                          ? 'Shared!'
+                          : receiptStatus === 'downloaded'
+                          ? 'Saved PNG!'
+                          : 'Share Slip'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsLoadoutOpen(true)}
+                      className="py-2 px-2.5 bg-neutral-900/10 hover:bg-neutral-900/18 text-[#141418] font-bold text-[11px] rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <SlidersHorizontal weight="bold" className="w-3.5 h-3.5" />
+                      <span>Loadout</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-center gap-4 pt-1 text-[10px] font-mono font-bold text-neutral-500">
+                    {onReturnToLobby && (
+                      <button
+                        type="button"
+                        onClick={handleReturnToLobbyClick}
+                        className="hover:text-[#141418] flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <House weight="bold" className="w-3 h-3" />
+                        <span>LOBBY</span>
+                      </button>
+                    )}
+                    {onRewatchIntro && (
+                      <button
+                        type="button"
+                        onClick={handleRewatchIntroClick}
+                        className="hover:text-[#141418] flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <FilmStrip weight="bold" className="w-3 h-3" />
+                        <span>INTRO</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Thermal Barcode Footer */}
+                <div className="mt-3 pt-2 border-t border-dashed border-neutral-400 flex flex-col items-center">
+                  <div className="flex items-stretch gap-[2px] h-6 opacity-85">
+                    {[2, 1, 3, 1, 2, 2, 1, 3, 1, 1, 2, 3, 1, 2, 1, 2, 3, 1, 2, 1, 3, 2, 1, 2].map(
+                      (w, idx) => (
+                        <span
+                          key={idx}
+                          className="bg-[#141418] inline-block"
+                          style={{ width: `${w * 2}px` }}
+                        />
+                      )
+                    )}
+                  </div>
+                  <span className="text-[8px] font-bold text-neutral-500 tracking-widest mt-1">
+                    CUSTOMER COPY • NO REFUNDS • GOD DEY
+                  </span>
+                </div>
+              </div>
               </div>
             </div>
+
+            {/* 3D Cylindrical Rolled-Up Thermal Paper Cylinder (rides down & vanishes as receipt unrolls!) */}
+            <div
+              className={`relative w-[96%] -mt-3 transition-all duration-500 ease-out ${
+                isReceiptUnrolled
+                  ? 'h-0 opacity-0 scale-y-0 pointer-events-none'
+                  : 'h-12 opacity-100 scale-y-100'
+              }`}
+            >
+              <div
+                className="w-full h-full rounded-full border border-amber-900/20 shadow-[0_12px_24px_rgba(0,0,0,0.65)] relative overflow-hidden"
+                style={{
+                  background:
+                    'linear-gradient(180deg, #E7DEC9 0%, #FFFDF7 26%, #F6EFE0 56%, #CFC2A8 88%, #B2A388 100%)',
+                }}
+              >
+                {/* Right-end hollow spiral paper-roll core */}
+                <div className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-8 rounded-full bg-[#D9CEB8] border border-amber-950/25 flex items-center justify-center">
+                  <div className="w-2.5 h-4 rounded-full bg-[#3A3028]/75" />
+                </div>
+              </div>
+            </div>
+
+            {/* Subtle Tap-to-Unroll Prompt Pill while Rolled Up */}
+            {!isReceiptUnrolled && (
+              <div className="mt-4 px-4 py-1.5 rounded-full bg-[#06070B]/90 border border-[#F5C400]/40 text-[#F5C400] font-mono text-[11px] font-bold uppercase tracking-widest animate-pulse shadow-lg">
+                Tap Receipt to Unroll
+              </div>
+            )}
           </div>
         </div>
       )}

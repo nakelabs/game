@@ -243,6 +243,10 @@ export interface GameHUDData {
   missionReward: number;
   playerLane: LaneIndex;
   minimapTraffic: MinimapTrafficBlip[];
+  deliveriesCompleted: number;
+  blackoutsSurvived: number;
+  bikeName: string;
+  routeLabel: string;
   bossActive: boolean;
   bossTimeRemaining: number;
   vipConvoyWarningLane: LaneIndex | null;

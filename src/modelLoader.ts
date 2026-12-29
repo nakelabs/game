@@ -45,6 +45,8 @@ export class AgberoModelLoader {
   private gltfLoader: GLTFLoader;
   private dracoLoader: DRACOLoader;
   private templates: Partial<Record<ModelSlotId, THREE.Group>> = {};
+  private contactShadowTex: THREE.CanvasTexture | null = null;
+  private taillightGlowTex: THREE.CanvasTexture | null = null;
 
   constructor() {
     this.gltfLoader = new GLTFLoader();
@@ -212,31 +214,121 @@ export class AgberoModelLoader {
 
     container.add(pivot);
 
-    // 5. Crisp ground contact shadow underneath every .glb vehicle (2 triangles — zero GPU cost!)
+    // 5. Heavy, soft-feathered radial ground contact shadow pinning every vehicle's tires to the asphalt!
+    const shadowTex = this.getContactShadowTexture();
     const aoGeo = new THREE.PlaneGeometry(
-      Math.max(1.2, scaledSize.x * 1.1),
-      Math.max(1.8, scaledSize.z * 1.06)
+      Math.max(1.5, scaledSize.x * 1.28),
+      Math.max(2.1, scaledSize.z * 1.18)
     );
     aoGeo.rotateX(-Math.PI / 2);
     const aoShadow = new THREE.Mesh(
       aoGeo,
       new THREE.MeshBasicMaterial({
-        color: '#050408',
+        map: shadowTex,
         transparent: true,
-        opacity: 0.62,
+        opacity: 0.88,
         depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -3,
         polygonOffsetUnits: -3,
       })
     );
-    aoShadow.position.set(0, 0.032, 0);
+    aoShadow.position.set(0, 0.03, 0);
     container.add(aoShadow);
+
+    // 6. Bright Emissive Red Dusk Taillights + Subtle Red Road Reflection Pool on every traffic vehicle!
+    if (slot !== 'bike') {
+      const glowTex = this.getTaillightGlowTexture();
+      const tailY =
+        slot === 'brt'
+          ? scaledSize.y * 0.28
+          : slot === 'danfo'
+          ? scaledSize.y * 0.32
+          : scaledSize.y * 0.42;
+      const tailZ = scaledSize.z * 0.505;
+      const tailSpreadX = scaledSize.x * (slot === 'keke' ? 0.32 : 0.36);
+
+      const lensGeo = new THREE.BoxGeometry(0.24, 0.11, 0.05);
+      const lensMat = new THREE.MeshBasicMaterial({ color: '#FF2A1F' });
+      const haloGeo = new THREE.PlaneGeometry(0.95, 0.72);
+      const haloMat = new THREE.MeshBasicMaterial({
+        map: glowTex,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+
+      for (const sx of [-tailSpreadX, tailSpreadX]) {
+        const lens = new THREE.Mesh(lensGeo, lensMat);
+        lens.position.set(sx, tailY, tailZ);
+        container.add(lens);
+
+        const halo = new THREE.Mesh(haloGeo, haloMat);
+        halo.position.set(sx, tailY, tailZ + 0.04);
+        container.add(halo);
+      }
+
+      // Subtle red taillight reflection pool cast onto the dusk asphalt behind the rear bumper
+      const reflGeo = new THREE.PlaneGeometry(scaledSize.x * 1.12, 2.25);
+      reflGeo.rotateX(-Math.PI / 2);
+      const reflMesh = new THREE.Mesh(
+        reflGeo,
+        new THREE.MeshBasicMaterial({
+          map: glowTex,
+          transparent: true,
+          opacity: 0.34,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -4,
+          polygonOffsetUnits: -4,
+        })
+      );
+      reflMesh.position.set(0, 0.036, tailZ + 0.95);
+      container.add(reflMesh);
+    }
 
     return container;
   }
 
+  private getContactShadowTexture(): THREE.CanvasTexture {
+    if (this.contactShadowTex) return this.contactShadowTex;
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    const g = ctx.createRadialGradient(64, 64, 14, 64, 64, 62);
+    g.addColorStop(0, 'rgba(6, 4, 14, 0.95)');
+    g.addColorStop(0.55, 'rgba(8, 5, 18, 0.78)');
+    g.addColorStop(0.82, 'rgba(10, 6, 22, 0.32)');
+    g.addColorStop(1, 'rgba(10, 6, 22, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    this.contactShadowTex = new THREE.CanvasTexture(canvas);
+    return this.contactShadowTex;
+  }
+
+  private getTaillightGlowTexture(): THREE.CanvasTexture {
+    if (this.taillightGlowTex) return this.taillightGlowTex;
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+    g.addColorStop(0, 'rgba(255, 70, 50, 0.95)');
+    g.addColorStop(0.32, 'rgba(255, 28, 22, 0.55)');
+    g.addColorStop(0.68, 'rgba(210, 12, 16, 0.16)');
+    g.addColorStop(1, 'rgba(180, 0, 10, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    this.taillightGlowTex = new THREE.CanvasTexture(canvas);
+    return this.taillightGlowTex;
+  }
+
   public dispose() {
+    this.contactShadowTex?.dispose();
+    this.taillightGlowTex?.dispose();
     this.dracoLoader.dispose();
   }
 }

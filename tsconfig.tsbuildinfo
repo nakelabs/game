@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/gameengine.ts","./src/main.tsx","./src/modelloader.ts","./src/renderer3d.ts","./src/storage.ts","./src/types.ts","./src/components/gamecanvas.tsx","./src/components/garagemodal.tsx","./src/components/videoplayer.tsx"],"version":"5.6.3"}
+{"root":["./src/app.tsx","./src/gameengine.ts","./src/main.tsx","./src/modelloader.ts","./src/receiptgenerator.ts","./src/renderer3d.ts","./src/storage.ts","./src/types.ts","./src/components/gamecanvas.tsx","./src/components/garagemodal.tsx","./src/components/videoplayer.tsx"],"version":"5.6.3"}
